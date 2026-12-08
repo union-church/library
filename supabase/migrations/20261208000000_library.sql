@@ -208,7 +208,9 @@ alter table public.loans      enable row level security;
 -- Signed-out visitors get nothing at all.
 revoke all on public.members, public.librarians, public.books,
               public.loans, public.catalog from anon;
-revoke execute on all functions in schema public from public, anon;
+revoke execute on function public.is_librarian(), public.checkout(bigint, bigint),
+       public.return_loan(bigint), public.cancel_checkout(bigint),
+       public.reshelve(bigint), public.add_member(text) from public, anon;
 grant  execute on function public.is_librarian(), public.checkout(bigint, bigint),
        public.return_loan(bigint), public.cancel_checkout(bigint),
        public.reshelve(bigint), public.add_member(text) to authenticated;

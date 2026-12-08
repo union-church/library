@@ -5,8 +5,8 @@
 // Fill these in from Supabase: Project Settings > API (see README).
 export default {
   libraryName: "Union Church Library",
-  supabaseUrl: "https://jhkyptpidnoxhsyvxeev.supabase.co",
-  supabaseKey: "sb_publishable_MfDYPsXWX9tPFguJDRcTIw_9o3rd47A",
+  supabaseUrl: "https://fmlboxolbbquctfesffx.supabase.co",
+  supabaseKey: "sb_publishable_f70x54SzCmmebBBp_l1K4g_J4GgX7it",
   // The shared member login. Its password is the church passcode.
   memberEmail: "members@library.invalid",
 };
