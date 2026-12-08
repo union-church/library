@@ -23,6 +23,8 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      # Stamp file URLs with the commit, so phones never mix old and new files.
+      - run: sed -i "s/__V__/${GITHUB_SHA::8}/g" site/index.html site/app.js
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

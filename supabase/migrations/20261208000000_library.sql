@@ -7,9 +7,10 @@
 --
 -- Who can do what (enforced here, not in the website):
 --   anyone with the link   browse the catalog and see whether a book is out;
---                          check out, return or undo with their email
---   librarian (password)   also see who has what, reshelve returned books,
---                          add and edit books
+--                          check out with their email; return any book
+--   librarian              also see who has what, reshelve returned books,
+--                          add and edit books. One shared login: its
+--                          password is the librarian password.
 --
 -- Borrower emails are never readable without a librarian login.
 --
@@ -43,6 +44,7 @@ create table public.books (
   notes         text,
   lt_books_id   text,            -- LibraryThing id, for imported books
   copy_number   int not null default 1,
+  cover_url     text,            -- cover image (scripts/fetch_covers.py)
   withdrawn_at  timestamptz,     -- set instead of deleting a book with history
   created_at    timestamptz not null default now(),
   unique (lt_books_id, copy_number)
@@ -88,7 +90,8 @@ select
     when l.id is null          then 'on_shelf'
     when l.returned_at is null then 'checked_out'
     else                            'in_bin'
-  end as status
+  end as status,
+  b.cover_url
 from public.books b
 left join public.loans l on l.book_id = b.id and l.reshelved_at is null
 where b.withdrawn_at is null;
@@ -114,6 +117,9 @@ begin
                  where id = p_book_id and withdrawn_at is null) then
     raise exception 'That book is not in the catalog.';
   end if;
+  -- Taken from the return bin before a librarian reshelved it: close that loan.
+  update public.loans set reshelved_at = now()
+   where book_id = p_book_id and reshelved_at is null and returned_at is not null;
   insert into public.loans (book_id, borrower_email)
   values (p_book_id, v_email)
   returning due_at into v_due;
@@ -124,41 +130,28 @@ exception
 end;
 $$;
 
--- Borrower puts the book in the return bin.
-create function public.return_book(p_book_id bigint, p_email text) returns void
+-- Whoever has the book scans it and puts it in the return bin. No email
+-- needed: holding the book is enough.
+create function public.return_book(p_book_id bigint) returns void
 language plpgsql security definer set search_path = '' as $$
 begin
   update public.loans set returned_at = now()
-   where book_id = p_book_id and reshelved_at is null and returned_at is null
-     and borrower_email = lower(btrim(coalesce(p_email, '')));
+   where book_id = p_book_id and reshelved_at is null and returned_at is null;
   if not found then
-    raise exception 'That book is not checked out to you. Put it in the return bin and a librarian will check it in.';
+    raise exception 'That book is not checked out.';
   end if;
 end;
 $$;
 
--- Undo a checkout made by mistake, within 15 minutes.
-create function public.cancel_checkout(p_book_id bigint, p_email text) returns void
-language plpgsql security definer set search_path = '' as $$
-begin
-  delete from public.loans
-   where book_id = p_book_id and reshelved_at is null and returned_at is null
-     and borrower_email = lower(btrim(coalesce(p_email, '')))
-     and checked_out_at > now() - interval '15 minutes';
-  if not found then
-    raise exception 'Too late to undo. Return it instead.';
-  end if;
-end;
-$$;
-
--- "Log in" with an email: the books it has out or in the return bin.
+-- "Log in" with an email: the books it has checked out.
 create function public.my_loans(p_email text) returns jsonb
 language sql stable security definer set search_path = '' as $$
   select coalesce(jsonb_agg(jsonb_build_object(
            'book_id', book_id, 'checked_out_at', checked_out_at,
            'due_at', due_at, 'returned_at', returned_at) order by checked_out_at), '[]'::jsonb)
     from public.loans
-   where borrower_email = lower(btrim(coalesce(p_email, ''))) and reshelved_at is null;
+   where borrower_email = lower(btrim(coalesce(p_email, '')))
+     and returned_at is null and reshelved_at is null;
 $$;
 
 -- Librarian puts a book back on the shelf. Also closes a loan that was
@@ -219,11 +212,11 @@ alter table public.loans      enable row level security;
 revoke all on public.librarians, public.books, public.loans, public.catalog
   from anon, authenticated;
 revoke execute on function public.is_librarian(), public.checkout(bigint, text),
-       public.return_book(bigint, text), public.cancel_checkout(bigint, text),
+       public.return_book(bigint),
        public.my_loans(text), public.reshelve(bigint) from public;
 
 grant execute on function public.is_librarian(), public.checkout(bigint, text),
-      public.return_book(bigint, text), public.cancel_checkout(bigint, text),
+      public.return_book(bigint),
       public.my_loans(text), public.reshelve(bigint) to anon, authenticated;
 
 revoke execute on function public.reminders_due(), public.mark_reminded(bigint[])

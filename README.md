@@ -2,9 +2,12 @@
 
 The catalog for the UCI office library: https://union-church.github.io/library/
 
-Take a book off the shelf, scan its barcode with your phone, enter your
-email, and it's yours for three weeks. When you're done, put it in the
-return bin and tap Return. A librarian reshelves books from the bin.
+**Borrow:** find the book in the catalog (or tap **Scan to Check In/Out**
+and scan its barcode), enter your email, and tap Check out. It's yours for
+three weeks.
+
+**Return:** tap **Scan to Check In/Out**, scan the book, tap Return, and put
+it in the bin in the office. A librarian reshelves books from the bin.
 
 - **Website:** plain HTML, CSS and JavaScript in `site/`, served by GitHub Pages
 - **Database:** Supabase (free plan), project `fmlboxolbbquctfesffx`
@@ -19,14 +22,19 @@ by email only.
 | Who | Can |
 |---|---|
 | Anyone with the link | browse and search; see whether a book is out and when it's due |
-| Borrower (their email) | check out; see their books; return or undo their own checkouts |
-| Librarian (email and password) | see who has what; reshelve; add and edit books; download data |
+| Borrower (their email) | check out; see their books under My Books |
+| Anyone holding the book | return it (no email needed) |
+| Librarian (one shared password) | see who has what; reshelve; add and edit books; download data |
 
 The access rules live in the database (`supabase/migrations/`), so the
 public code reveals nothing. Borrower emails are never readable without a
 librarian login, and never go into this repository. The website remembers a
 borrower's email on their phone. On another device they "log in" under
-My books with just their email.
+My Books with just their email.
+
+All librarians (the pastors) share one password. Sign in from the
+**Librarian** link at the bottom of any page. A signed-in librarian can
+change the password from the Librarian page; tell the others when you do.
 
 Because there are no passwords, anyone who knows someone's email could see
 which books they have out. That's the trade-off for not having accounts.
@@ -36,13 +44,20 @@ A book goes **available** → **checked out** (due in 3 weeks) → **returned**
 
 ### Barcode scanning
 
-Tap **Scan** and point the camera at the barcode on the back cover (the
+Tap **Scan to Check In/Out** and point the camera at the barcode on the back cover (the
 ISBN). The app opens that book with the right button: check out, return,
 or, for librarians, reshelve. iPhones load a small barcode reader the first
 time. About 33 older books have no ISBN, so search for those by title.
 
 Librarians add books from **Librarian → Add a book → Scan barcode**. The
-details are filled in from Open Library or Google Books.
+details and cover are filled in from Open Library or Google Books.
+
+### Covers
+
+Covers come from Open Library (`scripts/fetch_covers.py`, which writes
+`supabase/covers.sql` to run in the SQL Editor). Books with no cover found
+get a plain stand-in showing the title and author. A librarian can paste a
+cover image link into a book's Edit form.
 
 ### Reminder emails
 
@@ -81,11 +96,13 @@ If the database ever needs rebuilding in a new Supabase project:
 
 1. **SQL Editor:** run `supabase/migrations/20261208000000_library.sql`, then `supabase/seed.sql`.
 2. **Authentication → Sign In / Providers:** turn off "Allow new users to sign up".
-3. **Authentication → Users → Add user:** create each librarian's login
-   (tick Auto Confirm), then make them a librarian:
+3. **Authentication → Users → Add user:** create the shared librarian
+   login `librarian@uci-library.invalid` with the librarian password (tick
+   Auto Confirm), then:
    ```sql
    insert into public.librarians (user_id, note)
-   select id, email from auth.users where email = 'librarian@example.org';
+   select id, 'shared librarian login' from auth.users
+   where email = 'librarian@uci-library.invalid';
    ```
 4. Put the project URL and **publishable** key in `site/config.js`.
 5. **Settings → Pages → Source: GitHub Actions.** Pushing to `main` deploys the site.
@@ -97,7 +114,7 @@ If the database ever needs rebuilding in a new Supabase project:
   Supabase project from pausing.
 - **Loan history** is only in Supabase. Download it now and then from
   **Librarian → Download**.
-- **Someone took a book without scanning it, or returned it without
+- **Someone took a book without checking it out, or returned it without
   tapping Return:** a librarian finds it and taps Reshelve, which closes the loan.
 - **Extending a loan:** change its `due_at` in the Supabase table editor.
 - **Removing a book:** Edit → Remove from catalog. Books with loan history
