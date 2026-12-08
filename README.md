@@ -54,7 +54,8 @@ details and cover are filled in from Open Library or Google Books.
 
 ### Covers
 
-Covers come from Open Library (`scripts/fetch_covers.py`, which writes
+Covers come from Open Library, matched by ISBN or else by title and author
+(`scripts/fetch_covers.py`, which writes
 `supabase/covers.sql` to run in the SQL Editor). Books with no cover found
 get a plain stand-in showing the title and author. A librarian can paste a
 cover image link into a book's Edit form.
