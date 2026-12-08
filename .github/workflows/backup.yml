@@ -1,0 +1,33 @@
+name: Weekly backup
+
+# Saves the book list (no member names or loans) to data/books.csv.
+# Also keeps the free Supabase project from pausing.
+on:
+  schedule:
+    - cron: "17 3 * * 1"   # Mondays 03:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 scripts/backup_books.py
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ vars.SUPABASE_KEY }}
+          MEMBER_EMAIL: ${{ vars.MEMBER_EMAIL }}
+          LIBRARY_PASSCODE: ${{ secrets.LIBRARY_PASSCODE }}
+      - name: Commit backup
+        run: |
+          git config user.name "library-backup"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data/books.csv data/last-backup.txt
+          git commit -m "Weekly book list backup" || echo "Nothing changed"
+          git push

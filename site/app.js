@@ -786,6 +786,7 @@ function render() {
 }
 
 async function afterSignIn() {
+  document.getElementById("toast").className = "toast";
   const { data } = await sb.auth.getSession();
   state.session = data.session;
   if (!state.session) return render();
