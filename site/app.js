@@ -4,19 +4,17 @@ import { scanBarcode } from "./scanner.js";
 
 const sb = createClient(config.supabaseUrl, config.supabaseKey);
 const app = document.getElementById("app");
-const ME_KEY = "library.member";
-const PAGE = 60;
+const ME_KEY = "uci-library.borrower";
+const PAGE = 50;
 
 const state = {
-  session: null,
+  me: JSON.parse(localStorage.getItem(ME_KEY) || "null"), // {email}
+  mine: new Map(),     // book_id -> {checked_out_at, due_at, returned_at}, for state.me
   librarian: false,
-  me: JSON.parse(localStorage.getItem(ME_KEY) || "null"), // {id, name}
-  books: null,      // catalog rows
-  members: null,
-  query: "",
-  category: "",
-  availableOnly: false,
-  shown: PAGE,
+  session: null,
+  books: null,         // public catalog rows
+  loans: new Map(),    // book_id -> open loan with borrower email (librarians only)
+  query: "", category: "", availableOnly: false, shown: PAGE,
 };
 
 // ---------------------------------------------------------------- helpers
@@ -24,19 +22,14 @@ const state = {
 const h = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
 }[c]));
-
 const fmtDate = (iso) => iso ? new Date(iso).toLocaleDateString(undefined,
   { day: "numeric", month: "short", year: "numeric" }) : "";
+const overdue = (b) => b.status === "checked_out" && b.due_at && new Date(b.due_at) < new Date();
+const dueText = (b) => overdue(b) ? `overdue, was due ${fmtDate(b.due_at)}` : `due ${fmtDate(b.due_at)}`;
+const fold = (s) => String(s || "").toLocaleLowerCase("en")
+  .replace(/ı/g, "i").normalize("NFD").replace(/[̀-ͯ]/g, "");
 
-const daysSince = (iso) => Math.floor((Date.now() - new Date(iso)) / 86400000);
-
-function fold(s) {
-  return String(s || "").toLocaleLowerCase("en")
-    .replace(/ı/g, "i").normalize("NFD").replace(/[̀-ͯ]/g, "");
-}
-
-// Returns an ISBN-13 for anything that looks like an ISBN, else the input.
-export function toIsbn13(raw) {
+function toIsbn13(raw) {
   const s = String(raw || "").replace(/[^0-9Xx]/g, "").toUpperCase();
   let core;
   if (s.length === 10 && /^\d{9}/.test(s)) core = "978" + s.slice(0, 9);
@@ -47,27 +40,27 @@ export function toIsbn13(raw) {
   return core + ((10 - (sum % 10)) % 10);
 }
 
-function toast(text, kind = "") {
-  const el = document.getElementById("toast");
-  el.textContent = text;
-  el.className = `toast show ${kind}`;
-  clearTimeout(toast.t);
-  toast.t = setTimeout(() => { el.className = "toast"; }, 3500);
+const flashEl = document.getElementById("flash");
+let flashAt = 0;
+function flash(text, bad = false) {
+  flashEl.textContent = text;
+  flashEl.className = bad ? "bad" : "";
+  flashAt = Date.now();
 }
 
-function errText(error) {
-  const m = error?.message || String(error);
-  if (/Failed to fetch|NetworkError/i.test(m)) return "Couldn't reach the library database. Check your connection.";
-  return m;
+function errText(e) {
+  const m = e?.message || String(e);
+  return /Failed to fetch|NetworkError|Load failed/i.test(m)
+    ? "Couldn't reach the library. Check your connection." : m;
 }
 
 async function run(fn, okText) {
   try {
     await fn();
-    if (okText) toast(okText, "ok");
+    if (okText) flash(okText);
     return true;
   } catch (e) {
-    toast(errText(e), "bad");
+    flash(errText(e), true);
     return false;
   }
 }
@@ -77,14 +70,9 @@ function must({ data, error }) {
   return data;
 }
 
-const STATUS = {
-  on_shelf: ["On the shelf", "ok"],
-  checked_out: ["Checked out", "out"],
-  in_bin: ["In the return bin", "bin"],
-};
-const pill = (s) => `<span class="pill ${STATUS[s][1]}">${STATUS[s][0]}</span>`;
+const STATUS = { on_shelf: "Available", checked_out: "Checked out", in_bin: "Returned" };
 
-// Same Dewey -> shelf category table as scripts/import_librarything.py.
+// Same Dewey -> category table as scripts/import_librarything.py.
 const CATEGORIES = [
   [220, 220, "Bible: general & study"], [221, 224, "Old Testament"],
   [225, 229, "New Testament"], [230, 239, "Theology & doctrine"],
@@ -106,18 +94,15 @@ function categoryFor(ddc) {
   const n = Number(m[1]);
   return (CATEGORIES.find(([lo, hi]) => n >= lo && n <= hi) || [0, 0, "Other"])[2];
 }
-
-function titleSort(title) {
-  return String(title || "").replace(/^(the|a|an)\s+/i, "").trim();
-}
-
+const titleSort = (t) => String(t || "").replace(/^(the|a|an)\s+/i, "").trim();
 function authorSort(authors) {
-  const first = String(authors || "").split(",")[0].trim();
-  const parts = first.split(/\s+/);
-  return parts.length > 1 ? `${parts.at(-1)}, ${parts.slice(0, -1).join(" ")}` : first;
+  const parts = String(authors || "").split(",")[0].trim().split(/\s+/);
+  return parts.length > 1 ? `${parts.at(-1)}, ${parts.slice(0, -1).join(" ")}` : parts[0];
 }
 
 // ------------------------------------------------------------------- data
+
+const indexRow = (b) => { b._s = fold([b.title, b.authors, b.series, b.isbn, b.category].join(" ")); return b; };
 
 async function loadBooks() {
   const rows = [];
@@ -126,7 +111,7 @@ async function loadBooks() {
     rows.push(...data);
     if (data.length < 1000) break;
   }
-  for (const b of rows) b._search = fold([b.title, b.authors, b.series, b.isbn, b.category].join(" "));
+  rows.forEach(indexRow);
   rows.sort((a, b) => fold(a.title_sort || a.title).localeCompare(fold(b.title_sort || b.title)));
   state.books = rows;
 }
@@ -134,89 +119,126 @@ async function loadBooks() {
 async function refreshBook(id) {
   const row = must(await sb.from("catalog").select("*").eq("id", id).maybeSingle());
   const i = state.books.findIndex((b) => b.id === id);
-  if (row) {
-    row._search = fold([row.title, row.authors, row.series, row.isbn, row.category].join(" "));
-    if (i >= 0) state.books[i] = row; else state.books.push(row);
-  } else if (i >= 0) {
-    state.books.splice(i, 1);
-  }
+  if (row) { indexRow(row); if (i >= 0) state.books[i] = row; else state.books.push(row); }
+  else if (i >= 0) state.books.splice(i, 1);
 }
 
-async function loadMembers() {
-  state.members = must(await sb.from("members").select("id,name,active").order("name"));
+async function loadMine() {
+  state.mine = new Map();
+  if (!state.me) return;
+  const loans = must(await sb.rpc("my_loans", { p_email: state.me.email }));
+  for (const l of loans) state.mine.set(l.book_id, l);
+}
+
+async function loadLoans() {
+  state.loans = new Map();
+  if (!state.librarian) return;
+  const rows = must(await sb.from("loans")
+    .select("book_id,borrower_email,checked_out_at,due_at,returned_at")
+    .is("reshelved_at", null));
+  for (const l of rows) state.loans.set(l.book_id, l);
 }
 
 const book = (id) => state.books.find((b) => b.id === Number(id));
 
-function setMe(m) {
-  state.me = m;
-  if (m) localStorage.setItem(ME_KEY, JSON.stringify(m));
+function setMe(me) {
+  state.me = me;
+  if (me) localStorage.setItem(ME_KEY, JSON.stringify(me));
   else localStorage.removeItem(ME_KEY);
+}
+
+async function afterChange(id) {
+  await Promise.all([refreshBook(id), loadMine(), loadLoans()]);
 }
 
 // ---------------------------------------------------------------- actions
 
-async function checkout(b) {
-  if (!state.me) { rememberPlace(); location.hash = "#/who"; return; }
+async function checkout(b, email) {
+  let due;
   if (await run(async () => {
-    must(await sb.rpc("checkout", { p_book_id: b.id, p_member_id: state.me.id }));
-    await refreshBook(b.id);
-  }, `Checked out to ${state.me.name}. Enjoy it!`)) render();
+    due = must(await sb.rpc("checkout", { p_book_id: b.id, p_email: email }));
+    setMe({ email: email.trim().toLowerCase() });
+    await afterChange(b.id);
+  })) {
+    flash(`Checked out: ${b.title}. Due back ${fmtDate(due)}.`);
+    render();
+  }
 }
 
-async function returnLoan(b) {
+async function returnBook(b) {
   if (await run(async () => {
-    must(await sb.rpc("return_loan", { p_loan_id: b.loan_id }));
-    await refreshBook(b.id);
-  }, "Thanks! Put it in the return bin.")) render();
+    must(await sb.rpc("return_book", { p_book_id: b.id, p_email: state.me.email }));
+    await afterChange(b.id);
+  }, "Returned. Please put it in the return bin.")) render();
 }
 
-async function cancelCheckout(b) {
+async function undo(b) {
   if (await run(async () => {
-    must(await sb.rpc("cancel_checkout", { p_loan_id: b.loan_id }));
-    await refreshBook(b.id);
+    must(await sb.rpc("cancel_checkout", { p_book_id: b.id, p_email: state.me.email }));
+    await afterChange(b.id);
   }, "Checkout undone.")) render();
 }
 
 async function reshelve(b) {
   if (await run(async () => {
-    must(await sb.rpc("reshelve", { p_loan_id: b.loan_id }));
-    await refreshBook(b.id);
-  }, "Back on the shelf.")) render();
+    must(await sb.rpc("reshelve", { p_book_id: b.id }));
+    await afterChange(b.id);
+  }, `Reshelved: ${b.title}.`)) render();
 }
 
-// Buttons for a book, depending on its status and who's looking.
-function actionsFor(b, { big = false } = {}) {
-  const cls = big ? "btn big" : "btn";
+// The controls for one book, given its status and who's looking.
+function actionsFor(b) {
   const out = [];
   if (b.status === "on_shelf") {
-    out.push(`<button class="${cls}" data-act="checkout" data-id="${b.id}">
-      Check out${state.me ? ` to ${h(state.me.name)}` : ""}</button>`);
-  } else if (b.status === "checked_out") {
-    const mine = state.me && b.member_id === state.me.id;
-    out.push(`<button class="${cls}" data-act="return" data-id="${b.id}">
-      ${mine ? "I've put it in the return bin" : "Mark as returned to the bin"}</button>`);
-    if (mine && daysSince(b.checked_out_at) === 0 &&
-        Date.now() - new Date(b.checked_out_at) < 15 * 60000) {
-      out.push(`<button class="btn ghost" data-act="cancel" data-id="${b.id}">Undo checkout</button>`);
+    if (state.me) {
+      out.push(`<button class="btn" data-act="checkout" data-id="${b.id}">Check out</button>
+        <span class="quiet small">as ${h(state.me.email)} · <button class="link" data-act="forget">not you?</button></span>`);
+    } else {
+      out.push(`<form class="stack" data-checkout="${b.id}">
+        <label>Your email<input name="email" type="email" autocomplete="email" required></label>
+        <button class="btn">Check out</button>
+        <p class="quiet small">Loans are for 3 weeks. You'll get an email reminder before the due date.</p></form>`);
+    }
+  } else if (state.mine.has(b.id) && b.status === "checked_out") {
+    out.push(`<button class="btn" data-act="return" data-id="${b.id}">Return</button>`);
+    if (Date.now() - new Date(b.checked_out_at) < 15 * 60000) {
+      out.push(`<button class="btn plain" data-act="undo" data-id="${b.id}">Undo checkout</button>`);
     }
   }
   if (state.librarian && b.status !== "on_shelf") {
-    out.push(`<button class="btn ${b.status === "in_bin" ? (big ? "big" : "") : "ghost"}"
-      data-act="reshelve" data-id="${b.id}">Reshelved</button>`);
+    out.push(`<button class="btn ${b.status === "in_bin" ? "" : "plain"}" data-act="reshelve" data-id="${b.id}">Reshelve</button>`);
   }
   return out.join("");
 }
 
-const ACTIONS = { checkout, return: returnLoan, cancel: cancelCheckout, reshelve };
+const ACTIONS = {
+  checkout: (b) => checkout(b, state.me.email),
+  return: returnBook, undo, reshelve,
+};
 
 app.addEventListener("click", (e) => {
-  const btn = e.target.closest("[data-act]");
-  if (!btn || !ACTIONS[btn.dataset.act]) return;
+  const el = e.target.closest("[data-act]");
+  if (!el) return;
   e.preventDefault();
-  const b = book(btn.dataset.id);
-  if (b) { btn.disabled = true; ACTIONS[btn.dataset.act](b); }
+  if (el.dataset.act === "forget") { forget(); return; }
+  const b = book(el.dataset.id);
+  if (b && ACTIONS[el.dataset.act]) { el.disabled = true; ACTIONS[el.dataset.act](b); }
 });
+
+app.addEventListener("submit", (e) => {
+  const form = e.target.closest("[data-checkout]");
+  if (!form) return;
+  e.preventDefault();
+  const b = book(form.dataset.checkout);
+  e.submitter.disabled = true;
+  checkout(b, form.email.value).finally(() => { e.submitter.disabled = false; });
+});
+
+function forget() {
+  setMe(null);
+  state.mine = new Map();
+  render();
+}
 
 // --------------------------------------------------------------- scanning
 
@@ -224,140 +246,53 @@ async function scanAndOpen() {
   const code = await scanBarcode();
   if (code) location.hash = `#/isbn/${encodeURIComponent(toIsbn13(code))}`;
 }
-document.getElementById("scanTab").onclick = scanAndOpen;
+document.getElementById("scan").onclick = scanAndOpen;
 
 // ---------------------------------------------------------------- screens
 
-function viewSetup() {
-  app.innerHTML = `<section class="card narrow">
-    <h1>Almost there</h1>
-    <p>Fill in <code>site/config.js</code> with your Supabase project's URL and
-    publishable key. The README walks through it.</p></section>`;
+function statusText(b) {
+  const loan = state.loans.get(b.id);
+  if (b.status === "checked_out") {
+    if (state.mine.has(b.id)) return `Checked out to you, ${dueText(b)}`;
+    return loan ? `Checked out by ${h(loan.borrower_email)}, ${dueText(b)}` : `Checked out, ${dueText(b)}`;
+  }
+  if (b.status === "in_bin") {
+    return `Returned ${fmtDate(b.returned_at)}${loan ? ` by ${h(loan.borrower_email)}` : ""}, waiting to be reshelved`;
+  }
+  return b.shelf ? `Available · shelf ${h(b.shelf)}` : "Available";
 }
 
-function viewSignIn() {
-  app.innerHTML = `<section class="card narrow">
-    <h1>${h(config.libraryName)}</h1>
-    <p class="muted">Enter the church library passcode.</p>
-    <form id="pass">
-      <label>Passcode<input name="pass" type="password" autocomplete="current-password" required></label>
-      <button class="btn big">Open the library</button>
-    </form>
-    <details class="librarian-login">
-      <summary>Librarian sign-in</summary>
-      <form id="lib">
-        <label>Email<input name="email" type="email" autocomplete="username" required></label>
-        <label>Password<input name="pass" type="password" autocomplete="current-password" required></label>
-        <button class="btn">Sign in</button>
-      </form>
-    </details></section>`;
-  const signIn = async (email, password, btn) => {
-    btn.disabled = true;
-    const { error } = await sb.auth.signInWithPassword({ email, password });
-    btn.disabled = false;
-    if (error) {
-      toast(/invalid/i.test(error.message) ? "That didn't match. Try again." : errText(error), "bad");
-      return;
-    }
-    await afterSignIn();
-  };
-  app.querySelector("#pass").onsubmit = (e) => {
-    e.preventDefault();
-    signIn(config.memberEmail, e.target.pass.value, e.submitter);
-  };
-  app.querySelector("#lib").onsubmit = (e) => {
-    e.preventDefault();
-    signIn(e.target.email.value.trim(), e.target.pass.value, e.submitter);
-  };
-}
-
-function viewWho() {
-  const list = (state.members || []).filter((m) => m.active);
-  app.innerHTML = `<section class="card narrow">
-    <h1>Who are you?</h1>
-    <p class="muted">This phone will remember your name. Tap your name at the top to change it.</p>
-    <input id="whoSearch" type="search" placeholder="Find your name" autocomplete="off">
-    <ul class="names" id="names"></ul>
-    <form id="addMe" class="row">
-      <input name="name" placeholder="Not listed? Type your name" required maxlength="80">
-      <button class="btn">Add me</button>
-    </form>
-    <p class="muted small signout">${state.librarian ? `Librarian: ${h(state.session.user.email)} · ` : ""}<a href="#/signout">Sign out of the library on this device</a></p>
-    </section>`;
-  const names = app.querySelector("#names");
-  const draw = (q) => {
-    const f = fold(q);
-    const hits = list.filter((m) => fold(m.name).includes(f));
-    names.innerHTML = hits.map((m) =>
-      `<li><button class="name" data-id="${m.id}">${h(m.name)}</button></li>`).join("")
-      || `<li class="muted">No match. Add your name below.</li>`;
-  };
-  draw("");
-  app.querySelector("#whoSearch").oninput = (e) => draw(e.target.value);
-  names.onclick = (e) => {
-    const b = e.target.closest("[data-id]");
-    if (!b) return;
-    const m = list.find((x) => x.id === Number(b.dataset.id));
-    setMe({ id: m.id, name: m.name });
-    goBack();
-  };
-  app.querySelector("#addMe").onsubmit = async (e) => {
-    e.preventDefault();
-    const name = e.target.name.value.trim();
-    let id;
-    if (await run(async () => {
-      id = must(await sb.rpc("add_member", { p_name: name }));
-      await loadMembers();
-    })) {
-      const m = state.members.find((x) => x.id === id);
-      setMe({ id, name: m?.name || name });
-      goBack();
-    }
-  };
-}
-
-function goBack() {
-  const next = sessionStorage.getItem("library.next") || "#/";
-  sessionStorage.removeItem("library.next");
-  location.hash = next;
-  render();
-}
-
-function bookRow(b) {
-  const who = b.status === "checked_out" && b.member_name ? ` · ${h(b.member_name)}` : "";
-  return `<li><a class="book" href="#/book/${b.id}">
+function bookItem(b) {
+  const status = b.status === "on_shelf" ? ""
+    : ` · <span class="out">${b.status === "checked_out" ? `Checked out, ${dueText(b)}` : STATUS[b.status]}</span>`;
+  return `<li><a class="item" href="#/book/${b.id}">
     <span class="t">${h(b.title)}</span>
-    <span class="a">${h(b.authors || "Unknown author")}</span>
-    <span class="m">${pill(b.status)}<span class="muted">${h(b.category || "")}${who}</span></span>
-  </a></li>`;
+    <span class="sub">${h(b.authors || "Unknown author")}${status}</span></a></li>`;
 }
 
 function viewCatalog() {
   const cats = [...new Set(state.books.map((b) => b.category).filter(Boolean))].sort();
-  app.innerHTML = `<section class="search">
-    <input id="q" type="search" placeholder="Search title, author, series or ISBN"
+  app.innerHTML = `
+    <input id="q" type="search" placeholder="Search by title, author or ISBN"
            value="${h(state.query)}" autocomplete="off" aria-label="Search">
     <div class="row filters">
       <select id="cat" aria-label="Category">
         <option value="">All categories</option>
         ${cats.map((c) => `<option ${c === state.category ? "selected" : ""}>${h(c)}</option>`).join("")}
       </select>
-      <label class="check"><input type="checkbox" id="avail" ${state.availableOnly ? "checked" : ""}> On the shelf</label>
+      <label class="inline"><input type="checkbox" id="avail" ${state.availableOnly ? "checked" : ""}> Available</label>
     </div>
-  </section>
-  <p class="muted count" id="count"></p>
-  <ul class="books" id="list"></ul>
-  <div class="center"><button class="btn ghost" id="more" hidden>Show more</button></div>`;
-
+    <p class="count" id="count"></p>
+    <ul class="list" id="list"></ul>
+    <div class="actions"><button class="btn plain" id="more" hidden>Show more</button></div>`;
   const draw = () => {
     const words = fold(state.query).split(/\s+/).filter(Boolean);
     const hits = state.books.filter((b) =>
       (!state.category || b.category === state.category) &&
       (!state.availableOnly || b.status === "on_shelf") &&
-      words.every((w) => b._search.includes(w)));
-    app.querySelector("#count").textContent =
-      `${hits.length} ${hits.length === 1 ? "book" : "books"}`;
-    app.querySelector("#list").innerHTML = hits.slice(0, state.shown).map(bookRow).join("");
+      words.every((w) => b._s.includes(w)));
+    app.querySelector("#count").textContent = `${hits.length} ${hits.length === 1 ? "book" : "books"}`;
+    app.querySelector("#list").innerHTML = hits.slice(0, state.shown).map(bookItem).join("");
     app.querySelector("#more").hidden = hits.length <= state.shown;
   };
   draw();
@@ -367,183 +302,155 @@ function viewCatalog() {
   app.querySelector("#more").onclick = () => { state.shown += PAGE * 2; draw(); };
 }
 
-function statusLine(b) {
-  if (b.status === "checked_out") {
-    return `Checked out by <strong>${h(b.member_name)}</strong> on ${fmtDate(b.checked_out_at)}`;
-  }
-  if (b.status === "in_bin") return `Returned ${fmtDate(b.returned_at)}, waiting to be reshelved`;
-  return b.shelf ? `On the shelf: ${h(b.shelf)}` : "Available";
-}
-
 function viewBook(id) {
   const b = book(id);
-  if (!b) { app.innerHTML = `<section class="card"><p>That book isn't in the catalog.</p><a href="#/">Back to the catalog</a></section>`; return; }
-  const copies = state.books.filter((x) => x.isbn && x.isbn === b.isbn && x.id !== b.id);
+  if (!b) { app.innerHTML = `<p>That book isn't in the catalog.</p><p><a href="#/">Back to the catalog</a></p>`; return; }
+  const others = state.books.filter((x) => x.isbn && x.isbn === b.isbn && x.id !== b.id);
   const facts = [
-    ["Published", b.publication || b.year], ["Category", b.category],
-    ["Series", b.series], ["Shelf", b.shelf], ["Format", b.format],
-    ["Language", b.language], ["ISBN", b.isbn], ["Dewey", b.ddc], ["Notes", b.notes],
+    ["Published", b.publication || b.year], ["Category", b.category], ["Series", b.series],
+    ["Shelf", b.shelf], ["Format", b.format], ["Language", b.language],
+    ["ISBN", b.isbn], ["Dewey", b.ddc], ["Notes", b.notes],
   ].filter(([, v]) => v);
-  app.innerHTML = `<section class="card">
-    <a href="#/" class="back">← Catalog</a>
+  app.innerHTML = `
     <h1>${h(b.title)}</h1>
     <p class="author">${h(b.authors || "Unknown author")}</p>
-    <div class="status">${pill(b.status)} <span>${statusLine(b)}</span></div>
-    <div class="actions">${actionsFor(b, { big: true })}</div>
-    <dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${h(v)}</dd>`).join("")}</dl>
-    ${copies.length ? `<h2>Other copies</h2><ul class="books">${copies.map(bookRow).join("")}</ul>` : ""}
-    ${state.librarian ? `<p><a class="btn ghost" href="#/edit/${b.id}">Edit this book</a></p>` : ""}
-  </section>`;
+    <p>${statusText(b)}</p>
+    <div class="actions">${actionsFor(b)}</div>
+    <dl>${facts.map(([k, v]) => `<dt>${k}</dt><dd>${h(v)}</dd>`).join("")}</dl>
+    ${others.length ? `<h2>Other copies</h2><ul class="list">${others.map(bookItem).join("")}</ul>` : ""}
+    ${state.librarian ? `<p class="small" style="margin-top:2rem"><a href="#/edit/${b.id}">Edit</a></p>` : ""}`;
 }
 
-// What a scanned barcode shows: the matching copies, with the one button
-// you most likely want first.
+// After a scan: the matching copies, with the likely action first.
 function viewIsbn(code) {
   const isbn = toIsbn13(decodeURIComponent(code));
   const copies = state.books.filter((b) => b.isbn === isbn);
   if (!copies.length) {
-    app.innerHTML = `<section class="card">
-      <h1>Not in the catalog</h1>
-      <p>No book with ISBN <strong>${h(isbn)}</strong>.</p>
-      <p class="muted">Some books carry a store barcode instead of their ISBN. Try the
-      ISBN printed on the copyright page, or search by title.</p>
+    app.innerHTML = `
+      <h1>Not found</h1>
+      <p>No book with ISBN ${h(isbn)}. Some books carry a store barcode instead;
+      try the ISBN on the copyright page, or search by title.</p>
       <div class="actions">
-        <button class="btn big" id="again">Scan again</button>
-        <a class="btn ghost" href="#/">Search by title</a>
-        ${state.librarian ? `<a class="btn ghost" href="#/add?isbn=${encodeURIComponent(isbn)}">Add this book</a>` : ""}
-      </div></section>`;
+        <button class="btn" id="again">Scan again</button>
+        <a href="#/">Search</a>
+        ${state.librarian ? `<a href="#/add?isbn=${encodeURIComponent(isbn)}">Add this book</a>` : ""}
+      </div>`;
     app.querySelector("#again").onclick = scanAndOpen;
     return;
   }
-  const mine = copies.find((b) => b.status === "checked_out" && state.me && b.member_id === state.me.id);
+  const mine = copies.find((b) => b.status === "checked_out" && state.mine.has(b.id));
   const free = copies.find((b) => b.status === "on_shelf");
-  const binned = copies.filter((b) => b.status === "in_bin");
-  const first = mine || free || copies[0];
-  let primary = "";
-  if (mine) primary += actionsFor(mine, { big: true });
-  if (free && !mine) primary += actionsFor(free, { big: true });
-  if (state.librarian) for (const b of binned) primary += actionsFor(b, { big: true });
-  if (!primary) primary = `<p>${statusLine(first)}</p>${actionsFor(first, { big: true })}`;
-
-  app.innerHTML = `<section class="card">
-    <h1>${h(first.title)}</h1>
-    <p class="author">${h(first.authors || "Unknown author")}</p>
-    <div class="actions">${primary}</div>
-    <h2>${copies.length === 1 ? "This copy" : `${copies.length} copies`}</h2>
-    <ul class="books">${copies.map(bookRow).join("")}</ul>
-    <div class="actions"><button class="btn ghost" id="again">Scan another book</button></div>
-  </section>`;
+  const binned = state.librarian ? copies.filter((b) => b.status === "in_bin") : [];
+  const focus = mine || binned[0] || free || copies[0];
+  app.innerHTML = `
+    <h1>${h(focus.title)}</h1>
+    <p class="author">${h(focus.authors || "Unknown author")}</p>
+    <p>${statusText(focus)}</p>
+    <div class="actions">${actionsFor(focus)}</div>
+    ${copies.length > 1 ? `<h2>${copies.length} copies</h2><ul class="list">${copies.map(bookItem).join("")}</ul>` : ""}
+    <div class="actions"><button class="link" id="again">Scan another</button></div>`;
   app.querySelector("#again").onclick = scanAndOpen;
 }
 
 function viewMine() {
-  if (!state.me) { rememberPlace(); location.hash = "#/who"; return; }
-  const mine = state.books.filter((b) => b.member_id === state.me.id && b.status === "checked_out")
+  if (!state.me) {
+    app.innerHTML = `
+      <h1>My books</h1>
+      <form class="stack" id="login">
+        <label>Email<input name="email" type="email" autocomplete="email" required></label>
+        <button class="btn">Continue</button>
+      </form>
+      <p class="quiet small">Use the email you checked out with.</p>`;
+    app.querySelector("#login").onsubmit = async (e) => {
+      e.preventDefault();
+      const email = e.target.email.value.trim().toLowerCase();
+      setMe({ email });
+      if (await run(loadMine)) render(); else setMe(null);
+    };
+    return;
+  }
+  const mine = state.books.filter((b) => state.mine.has(b.id))
     .sort((a, b) => a.checked_out_at.localeCompare(b.checked_out_at));
-  app.innerHTML = `<section class="card">
+  const out = mine.filter((b) => b.status === "checked_out");
+  const back = mine.filter((b) => b.status === "in_bin");
+  app.innerHTML = `
     <h1>My books</h1>
-    <p class="muted">Checked out to ${h(state.me.name)}.
-      Done with one? Put it in the return bin and tap the button.</p>
-    ${mine.length ? `<ul class="loans">${mine.map((b) => `<li>
-        <a href="#/book/${b.id}" class="t">${h(b.title)}</a>
-        <span class="muted">${h(b.authors || "")} · since ${fmtDate(b.checked_out_at)}</span>
+    <p class="quiet">${h(state.me.email)} · <button class="link" data-act="forget">sign out</button></p>
+    ${out.length ? `<ul class="list">${out.map((b) => `<li class="entry">
+        <a href="#/book/${b.id}">${h(b.title)}</a>
+        <span class="sub small ${overdue(b) ? "" : "quiet"}">${overdue(b) ? "Overdue, was due" : "Due"} ${fmtDate(b.due_at)}</span>
         <div class="actions">${actionsFor(b)}</div></li>`).join("")}</ul>`
-      : `<p class="empty">You have no books checked out.</p>`}
-  </section>`;
+      : `<p>You have no books checked out.</p>`}
+    ${back.length ? `<h2>Returned, not yet reshelved</h2><ul class="list">${back.map(bookItem).join("")}</ul>` : ""}`;
 }
 
 // --------------------------------------------------------------- librarian
 
+function viewLibrarianLogin() {
+  app.innerHTML = `
+    <h1>Librarian sign-in</h1>
+    <form class="stack" id="lib">
+      <label>Email<input name="email" type="email" autocomplete="username" required></label>
+      <label>Password<input name="pass" type="password" autocomplete="current-password" required></label>
+      <button class="btn">Sign in</button>
+    </form>`;
+  app.querySelector("#lib").onsubmit = async (e) => {
+    e.preventDefault();
+    e.submitter.disabled = true;
+    const { error } = await sb.auth.signInWithPassword({
+      email: e.target.email.value.trim(), password: e.target.pass.value });
+    e.submitter.disabled = false;
+    if (error) { flash(/invalid/i.test(error.message) ? "Wrong email or password." : errText(error), true); return; }
+    await checkLibrarian();
+    if (!state.librarian) { flash("That account isn't a librarian.", true); await sb.auth.signOut(); return; }
+    render();
+  };
+}
+
 function viewAdmin() {
-  if (!state.librarian) { location.hash = "#/"; return; }
+  if (!state.librarian) return viewLibrarianLogin();
   const bin = state.books.filter((b) => b.status === "in_bin")
     .sort((a, b) => a.returned_at.localeCompare(b.returned_at));
   const out = state.books.filter((b) => b.status === "checked_out")
-    .sort((a, b) => a.checked_out_at.localeCompare(b.checked_out_at));
-  const loanRow = (b, extra) => `<li>
-    <a href="#/book/${b.id}" class="t">${h(b.title)}</a>
-    <span class="muted">${extra}</span>
-    <div class="actions">${actionsFor(b)}</div></li>`;
-  app.innerHTML = `<section class="card">
-    <div class="row spread"><h1>Librarian</h1>
-      <span><a class="btn" href="#/add">Add a book</a></span></div>
-    <p class="muted">Tip: tap <strong>Scan</strong> on a book from the bin to reshelve it.</p>
+    .sort((a, b) => a.due_at.localeCompare(b.due_at));
+  const who = (b) => h(state.loans.get(b.id)?.borrower_email || "");
+  app.innerHTML = `
+    <h1>Librarian</h1>
+    <div class="actions"><a class="btn" href="#/add">Add a book</a></div>
 
-    <h2>Return bin <span class="count-badge">${bin.length}</span></h2>
-    ${bin.length ? `<ul class="loans">${bin.map((b) => loanRow(b,
-      `${h(b.member_name)} · returned ${fmtDate(b.returned_at)}`)).join("")}</ul>
-      <button class="btn ghost" id="allBin">Reshelve all ${bin.length}</button>`
-      : `<p class="empty">The bin is empty.</p>`}
+    <h2>Return bin (${bin.length})</h2>
+    ${bin.length ? `<ul class="list">${bin.map((b) => `<li class="entry">
+        <a href="#/book/${b.id}">${h(b.title)}</a>
+        <span class="sub quiet small">${who(b)} · returned ${fmtDate(b.returned_at)}</span>
+        <div class="actions">${actionsFor(b)}</div></li>`).join("")}</ul>
+      <div class="actions"><button class="btn plain" id="allBin">Reshelve all</button></div>`
+      : `<p class="quiet">Empty.</p>`}
 
-    <h2>Checked out <span class="count-badge">${out.length}</span></h2>
-    ${out.length ? `<ul class="loans">${out.map((b) => loanRow(b,
-      `${h(b.member_name)} · ${daysSince(b.checked_out_at)} days`)).join("")}</ul>`
-      : `<p class="empty">Nothing is checked out.</p>`}
+    <h2>Checked out (${out.length})</h2>
+    ${out.length ? `<ul class="list">${out.map((b) => `<li class="entry">
+        <a href="#/book/${b.id}">${h(b.title)}</a>
+        <span class="sub small ${overdue(b) ? "" : "quiet"}">${who(b)} · ${dueText(b)}</span></li>`).join("")}</ul>`
+      : `<p class="quiet">Nothing.</p>`}
 
-    <h2>Members</h2>
-    <form id="addMember" class="row">
-      <input name="name" placeholder="New member's name" required maxlength="80">
-      <button class="btn">Add</button>
-    </form>
-    <ul class="members">${state.members.map((m) => `<li class="${m.active ? "" : "inactive"}">
-      <span>${h(m.name)}</span>
-      <span class="row">
-        <button class="btn small ghost" data-rename="${m.id}">Rename</button>
-        <button class="btn small ghost" data-toggle="${m.id}">${m.active ? "Hide" : "Restore"}</button>
-      </span></li>`).join("")}</ul>
-
-    <h2>Downloads</h2>
-    <p class="muted">Members and loan history live only in Supabase. Download a copy now and then.</p>
-    <div class="actions">
-      <button class="btn ghost" data-dl="books">Books (CSV)</button>
-      <button class="btn ghost" data-dl="members">Members (CSV)</button>
-      <button class="btn ghost" data-dl="loans">Loan history (CSV)</button>
-    </div>
-    <p class="muted small">Signed in as ${h(state.session.user.email)}</p>
-  </section>`;
+    <h2>Download</h2>
+    <p class="small"><button class="link" data-dl="books">Books</button> ·
+      <button class="link" data-dl="loans">Loan history</button></p>
+    <p class="quiet small">Loan history is only kept in Supabase. Download a copy now and then.</p>`;
 
   app.querySelector("#allBin")?.addEventListener("click", async (e) => {
-    if (!confirm(`Mark all ${bin.length} books in the bin as reshelved?`)) return;
+    if (!confirm(`Reshelve all ${bin.length} books in the bin?`)) return;
     e.target.disabled = true;
     await run(async () => {
-      for (const b of bin) must(await sb.rpc("reshelve", { p_loan_id: b.loan_id }));
-      await loadBooks();
+      for (const b of bin) must(await sb.rpc("reshelve", { p_book_id: b.id }));
+      await Promise.all([loadBooks(), loadLoans()]);
     }, "All reshelved.");
     render();
   });
-  app.querySelector("#addMember").onsubmit = async (e) => {
-    e.preventDefault();
-    const name = e.target.name.value.trim();
-    if (await run(async () => {
-      must(await sb.from("members").insert({ name }));
-      await loadMembers();
-    }, `Added ${name}.`)) render();
-  };
-  app.querySelectorAll("[data-rename]").forEach((btn) => btn.onclick = async () => {
-    const m = state.members.find((x) => x.id === Number(btn.dataset.rename));
-    const name = prompt("New name", m.name)?.trim();
-    if (!name || name === m.name) return;
-    if (await run(async () => {
-      must(await sb.from("members").update({ name }).eq("id", m.id));
-      await Promise.all([loadMembers(), loadBooks()]);
-      if (state.me?.id === m.id) setMe({ id: m.id, name });
-    }, "Renamed.")) render();
-  });
-  app.querySelectorAll("[data-toggle]").forEach((btn) => btn.onclick = async () => {
-    const m = state.members.find((x) => x.id === Number(btn.dataset.toggle));
-    if (await run(async () => {
-      must(await sb.from("members").update({ active: !m.active }).eq("id", m.id));
-      await loadMembers();
-    }, m.active ? `${m.name} is hidden from the name list.` : `${m.name} is back on the list.`)) render();
-  });
-  app.querySelectorAll("[data-dl]").forEach((btn) => btn.onclick = () => run(() => download(btn.dataset.dl)));
+  app.querySelectorAll("[data-dl]").forEach((el) => el.onclick = () => run(() => download(el.dataset.dl)));
 }
 
 function csv(rows, cols) {
-  const cell = (v) => {
-    const s = String(v ?? "");
-    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
+  const cell = (v) => { const s = String(v ?? ""); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   return [cols.join(","), ...rows.map((r) => cols.map((c) => cell(r[c])).join(","))].join("\n");
 }
 
@@ -560,20 +467,18 @@ async function fetchAll(table, select) {
 async function download(what) {
   let text;
   if (what === "books") {
-    const rows = await fetchAll("books", "*");
-    text = csv(rows, ["id", "title", "authors", "author_sort", "isbn", "publication", "year",
-      "ddc", "category", "shelf", "language", "series", "format", "notes",
+    text = csv(await fetchAll("books", "*"), ["id", "title", "authors", "author_sort", "isbn",
+      "publication", "year", "ddc", "category", "shelf", "language", "series", "format", "notes",
       "lt_books_id", "copy_number", "withdrawn_at", "created_at"]);
-  } else if (what === "members") {
-    text = csv(await fetchAll("members", "*"), ["id", "name", "active", "created_at"]);
   } else {
-    const rows = (await fetchAll("loans", "id,checked_out_at,returned_at,reshelved_at,book_id,books(title),member_id,members(name)"))
-      .map((r) => ({ ...r, title: r.books?.title, member: r.members?.name }));
-    text = csv(rows, ["id", "book_id", "title", "member_id", "member", "checked_out_at", "returned_at", "reshelved_at"]);
+    const rows = (await fetchAll("loans", "id,book_id,books(title),borrower_email,checked_out_at,due_at,returned_at,reshelved_at"))
+      .map((r) => ({ ...r, title: r.books?.title }));
+    text = csv(rows, ["id", "book_id", "title", "borrower_email",
+      "checked_out_at", "due_at", "returned_at", "reshelved_at"]);
   }
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([text], { type: "text/csv" }));
-  a.download = `library-${what}-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.download = `uci-library-${what}-${new Date().toISOString().slice(0, 10)}.csv`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
@@ -589,8 +494,8 @@ async function lookupIsbn(isbn) {
       return {
         title: d.subtitle ? `${d.title}: ${d.subtitle}` : d.title,
         authors: (d.authors || []).map((a) => a.name).join(", "),
-        publication: [pub, year && `(${year})`, d.number_of_pages && `${d.number_of_pages} pages`]
-          .filter(Boolean).join(" ").replace(") ", "), "),
+        publication: [pub && year ? `${pub} (${year})` : pub || year,
+          d.number_of_pages && `${d.number_of_pages} pages`].filter(Boolean).join(", "),
         year,
         ddc: d.classifications?.dewey_decimal_class?.[0] || "",
       };
@@ -604,9 +509,8 @@ async function lookupIsbn(isbn) {
       return {
         title: v.subtitle ? `${v.title}: ${v.subtitle}` : v.title,
         authors: (v.authors || []).join(", "),
-        publication: [v.publisher, year && `(${year})`].filter(Boolean).join(" "),
+        publication: v.publisher && year ? `${v.publisher} (${year})` : v.publisher || year,
         year,
-        ddc: "",
         language: { en: "English", tr: "Turkish", de: "German", fr: "French" }[v.language] || "",
       };
     }
@@ -615,39 +519,38 @@ async function lookupIsbn(isbn) {
 }
 
 const FIELDS = [
-  ["title", "Title", true], ["authors", "Authors (First Last, comma separated)"],
-  ["author_sort", "Sort author as (Last, First)"], ["isbn", "ISBN"],
-  ["publication", "Publisher and date"], ["year", "Year"], ["category", "Category"],
-  ["ddc", "Dewey number"], ["shelf", "Shelf"], ["series", "Series"],
-  ["language", "Language"], ["format", "Format"], ["notes", "Notes"],
+  ["title", "Title", true], ["authors", "Authors"], ["author_sort", "Sort author as (Last, First)"],
+  ["isbn", "ISBN"], ["publication", "Publisher"], ["year", "Year"], ["category", "Category"],
+  ["ddc", "Dewey number"], ["shelf", "Shelf"], ["series", "Series"], ["language", "Language"],
+  ["format", "Format"], ["notes", "Notes"],
 ];
 
 function viewForm(id, params) {
-  if (!state.librarian) { location.hash = "#/"; return; }
+  if (!state.librarian) return viewLibrarianLogin();
   const editing = id ? book(id) : null;
-  if (id && !editing) { app.innerHTML = `<section class="card"><p>Book not found.</p></section>`; return; }
+  if (id && !editing) { app.innerHTML = `<p>Book not found.</p>`; return; }
   const b = editing || { isbn: params.get("isbn") || "", language: "English" };
   const cats = [...new Set(state.books.map((x) => x.category).filter(Boolean))].sort();
-  app.innerHTML = `<section class="card">
-    <a href="${editing ? `#/book/${editing.id}` : "#/admin"}" class="back">← Back</a>
+  app.innerHTML = `
     <h1>${editing ? "Edit book" : "Add a book"}</h1>
-    ${editing ? "" : `<p class="muted">Scan the barcode to fill in the details, then check them.</p>
-      <button type="button" class="btn big" id="scanIsbn">Scan barcode</button>`}
-    <form id="bookForm" class="form">
+    ${editing ? "" : `<div class="actions"><button type="button" class="btn" id="scanIsbn">Scan barcode</button>
+      <span class="quiet small">fills in the details</span></div>`}
+    <form id="bookForm" class="stack">
       ${FIELDS.map(([k, label, req]) => k === "isbn" ? `
-        <label>${label}<span class="row">
-          <input name="isbn" inputmode="numeric" value="${h(b.isbn)}">
-          <button type="button" class="btn ghost" id="lookup">Look up</button></span></label>`
+        <label>${label}<span class="row" style="margin-top:.25rem">
+          <input name="isbn" inputmode="numeric" value="${h(b.isbn)}" style="margin:0">
+          <button type="button" class="btn plain" id="lookup">Look up</button></span></label>`
       : k === "notes" ? `<label>${label}<textarea name="notes" rows="2">${h(b.notes)}</textarea></label>`
       : `<label>${label}<input name="${k}" value="${h(b[k])}" ${req ? "required" : ""}
           ${k === "category" ? 'list="cats"' : ""} ${k === "year" ? 'inputmode="numeric"' : ""}></label>`).join("")}
       <datalist id="cats">${cats.map((c) => `<option>${h(c)}</option>`).join("")}</datalist>
-      ${editing ? "" : `<label>Number of copies<input name="copies" type="number" min="1" max="20" value="1"></label>`}
+      ${editing ? "" : `<label>Copies<input name="copies" type="number" min="1" max="20" value="1"></label>`}
       <div class="actions">
-        <button class="btn big">${editing ? "Save changes" : "Add to catalog"}</button>
-        ${editing ? `<button type="button" class="btn ghost danger" id="remove">Remove from catalog</button>` : ""}
+        <button class="btn">${editing ? "Save" : "Add"}</button>
+        <a href="${editing ? `#/book/${editing.id}` : "#/admin"}">Cancel</a>
+        ${editing ? `<button type="button" class="link" id="remove" style="margin-left:auto">Remove from catalog</button>` : ""}
       </div>
-    </form></section>`;
+    </form>`;
 
   const form = app.querySelector("#bookForm");
   const fill = (d) => {
@@ -658,23 +561,22 @@ function viewForm(id, params) {
   };
   const doLookup = async () => {
     const isbn = toIsbn13(form.elements.isbn.value);
-    if (!/^\d{13}$/.test(isbn)) { toast("That doesn't look like an ISBN.", "bad"); return; }
+    if (!/^\d{13}$/.test(isbn)) { flash("That doesn't look like an ISBN.", true); return; }
     form.elements.isbn.value = isbn;
     const dupes = state.books.filter((x) => x.isbn === isbn && x.id !== editing?.id);
-    if (dupes.length) toast(`Already in the catalog (${dupes.length} ${dupes.length === 1 ? "copy" : "copies"}). Adding another copy.`);
     if (dupes.length && !editing) {
-      const d = dupes[0];
-      fill(Object.fromEntries(FIELDS.map(([k]) => [k, d[k]]).filter(([k]) => k !== "notes")));
+      fill(Object.fromEntries(FIELDS.map(([k]) => [k, dupes[0][k]]).filter(([k]) => k !== "notes")));
+      flash(`Already in the catalog (${dupes.length} ${dupes.length === 1 ? "copy" : "copies"}). This adds another copy.`);
       return;
     }
-    toast("Looking it up…");
+    flash("Looking it up…");
     const found = await lookupIsbn(isbn);
-    if (found) { fill(found); toast("Found it. Check the details.", "ok"); }
-    else toast("No details found online. Please type them in.", "bad");
+    if (found) { fill(found); flash("Found. Check the details, then add."); }
+    else flash("No details found online. Please type them in.", true);
   };
   app.querySelector("#lookup").onclick = doLookup;
   app.querySelector("#scanIsbn")?.addEventListener("click", async () => {
-    const code = await scanBarcode({ prompt: "Scan the barcode of the book to add." });
+    const code = await scanBarcode();
     if (!code) return;
     form.elements.isbn.value = code;
     if (!form.elements.title.value) doLookup();
@@ -684,10 +586,7 @@ function viewForm(id, params) {
   form.onsubmit = async (e) => {
     e.preventDefault();
     const row = {};
-    for (const [k] of FIELDS) {
-      const v = form.elements[k].value.trim();
-      row[k] = v === "" ? null : v;
-    }
+    for (const [k] of FIELDS) { const v = form.elements[k].value.trim(); row[k] = v === "" ? null : v; }
     row.isbn = row.isbn ? toIsbn13(row.isbn) : null;
     row.year = row.year && /^\d{1,4}$/.test(row.year) ? Number(row.year) : null;
     row.title_sort = titleSort(row.title);
@@ -706,20 +605,18 @@ function viewForm(id, params) {
       if (await run(async () => {
         added = must(await sb.from("books").insert(rows).select("id"));
         for (const r of added) await refreshBook(r.id);
-      }, n === 1 ? "Added to the catalog." : `Added ${n} copies.`)) {
-        location.hash = `#/book/${added[0].id}`;
-      }
+      }, n === 1 ? "Added." : `Added ${n} copies.`)) location.hash = `#/book/${added[0].id}`;
     }
     e.submitter.disabled = false;
   };
 
   app.querySelector("#remove")?.addEventListener("click", async () => {
-    if (editing.status !== "on_shelf") { toast("Reshelve it first, then remove it.", "bad"); return; }
+    if (editing.status !== "on_shelf") { flash("Reshelve it first, then remove it.", true); return; }
     if (!confirm(`Remove "${editing.title}" from the catalog?`)) return;
     if (await run(async () => {
       const { error } = await sb.from("books").delete().eq("id", editing.id);
       if (error?.code === "23503") {
-        // It has loan history: keep the record but hide it.
+        // Has loan history: keep the record, hide it.
         must(await sb.from("books").update({ withdrawn_at: new Date().toISOString() }).eq("id", editing.id));
       } else if (error) throw error;
       await refreshBook(editing.id);
@@ -729,91 +626,68 @@ function viewForm(id, params) {
 
 // ----------------------------------------------------------------- router
 
-function updateChrome() {
-  const signedIn = !!state.session;
-  document.getElementById("tabs").hidden = !signedIn;
-  document.getElementById("adminTab").hidden = !state.librarian;
-  const who = document.getElementById("who");
-  who.hidden = !signedIn;
-  who.textContent = state.me ? state.me.name : "Choose your name";
-  const route = location.hash.split("/")[1] || "";
-  document.querySelectorAll("#tabs [data-tab]").forEach((a) => {
-    const tab = a.dataset.tab;
-    a.classList.toggle("on", (tab === "catalog" && (route === "" || route === "book")) ||
-      tab === route || (tab === "admin" && (route === "add" || route === "edit")));
+function chrome(route) {
+  document.getElementById("adminLink").hidden = !state.librarian;
+  document.querySelectorAll("nav a").forEach((a) => {
+    const r = a.getAttribute("href").slice(2);
+    a.classList.toggle("on", r === route || (r === "admin" && (route === "add" || route === "edit")));
   });
-}
-
-document.getElementById("who").onclick = () => {
-  if (!state.session) return;
-  rememberPlace();
-  location.hash = "#/who";
-};
-
-function rememberPlace() {
-  const here = location.hash || "#/";
-  if (!here.startsWith("#/who")) sessionStorage.setItem("library.next", here);
+  document.getElementById("footer").innerHTML = state.librarian
+    ? `Signed in as librarian ${h(state.session?.user?.email)} · <button class="link" id="libOut">Sign out</button>`
+    : "";
+  document.getElementById("libOut")?.addEventListener("click", () => sb.auth.signOut());
 }
 
 function render() {
-  updateChrome();
-  if (config.supabaseUrl.includes("YOUR-PROJECT")) return viewSetup();
-  if (!state.session) return viewSignIn();
-  if (!state.books || !state.members) { app.innerHTML = `<p class="muted center pad">Loading…</p>`; return; }
+  // A message outlives the page change an action makes, not later ones.
+  if (Date.now() - flashAt > 1500) flashEl.textContent = "";
   const [path, query = ""] = (location.hash.slice(1) || "/").split("?");
   const parts = path.split("/").filter(Boolean);
-  const params = new URLSearchParams(query);
-  if (!state.me && parts[0] !== "who" && !state.librarian) {
-    rememberPlace();
-    location.hash = "#/who";
-    return;
-  }
-  window.scrollTo(0, 0);
+  chrome(parts[0] || "");
+  if (!state.books) { app.innerHTML = `<p class="quiet">Loading…</p>`; return; }
   switch (parts[0]) {
     case undefined: return viewCatalog();
-    case "who": return viewWho();
     case "book": return viewBook(parts[1]);
     case "isbn": return viewIsbn(parts[1] || "");
     case "mine": return viewMine();
     case "admin": return viewAdmin();
-    case "add": return viewForm(null, params);
-    case "edit": return viewForm(parts[1], params);
-    case "signout":
-      sb.auth.signOut().then(() => { location.hash = "#/"; });
-      return;
+    case "add": return viewForm(null, new URLSearchParams(query));
+    case "edit": return viewForm(parts[1], new URLSearchParams(query));
     default: location.hash = "#/";
   }
 }
 
-async function afterSignIn() {
-  document.getElementById("toast").className = "toast";
+async function checkLibrarian() {
   const { data } = await sb.auth.getSession();
   state.session = data.session;
-  if (!state.session) return render();
-  render();
-  try {
-    const [lib] = await Promise.all([sb.rpc("is_librarian"), loadBooks(), loadMembers()]);
-    state.librarian = !!lib.data;
-    if (state.me && !state.members.some((m) => m.id === state.me.id && m.active)) setMe(null);
-  } catch (e) {
-    app.innerHTML = `<section class="card narrow"><p>${h(errText(e))}</p>
-      <button class="btn" onclick="location.reload()">Try again</button></section>`;
-    return;
-  }
-  render();
+  state.librarian = false;
+  if (state.session) state.librarian = !!(await sb.rpc("is_librarian")).data;
+  await loadLoans();
 }
 
 sb.auth.onAuthStateChange((event, session) => {
+  state.session = session;
   if (event === "SIGNED_OUT") {
-    Object.assign(state, { session: null, librarian: false, books: null, members: null,
-      query: "", category: "", availableOnly: false, shown: PAGE });
+    state.librarian = false;
+    state.loans = new Map();
     render();
-  } else if (session) {
-    state.session = session;
   }
 });
 
-window.addEventListener("hashchange", render);
-document.title = config.libraryName;
-document.getElementById("brand").textContent = config.libraryName;
-if (config.supabaseUrl.includes("YOUR-PROJECT")) render(); else afterSignIn();
+let lastRoute = null;
+window.addEventListener("hashchange", () => {
+  const route = location.hash.split("?")[0];
+  if (route !== lastRoute) window.scrollTo(0, 0);
+  lastRoute = route;
+  render();
+});
+
+(async () => {
+  try {
+    await Promise.all([loadBooks(), loadMine(), checkLibrarian()]);
+  } catch (e) {
+    app.innerHTML = `<p>${h(errText(e))}</p><p><button class="btn" onclick="location.reload()">Try again</button></p>`;
+    return;
+  }
+  render();
+})();

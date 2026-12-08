@@ -1,23 +1,21 @@
--- Church library: tables, status view, access rules and the small set of
--- functions members use to check books out and in.
+-- UCI Library: tables, status view, access rules and the functions
+-- borrowers use to check books out and in.
+--
+-- There are no member accounts. A borrower gives their email when checking
+-- out, and later finds their loans by email alone. Loans run three weeks;
+-- scripts/send_reminders.py emails borrowers before and after the due date.
 --
 -- Who can do what (enforced here, not in the website):
---   not signed in        nothing
---   shared member login  read everything; check out, return, add own name
---   librarian            everything above, plus edit books and members,
---                        reshelve returned books, fix loans
+--   anyone with the link   browse the catalog and see whether a book is out;
+--                          check out, return or undo with their email
+--   librarian (password)   also see who has what, reshelve returned books,
+--                          add and edit books
 --
--- Run this once in the Supabase SQL editor (or `supabase db push`).
+-- Borrower emails are never readable without a librarian login.
+--
+-- Run this once in the Supabase SQL editor, then supabase/seed.sql.
 
 -- ---------------------------------------------------------------- tables
-
-create table public.members (
-  id          bigint generated always as identity primary key,
-  name        text not null check (length(btrim(name)) between 1 and 80),
-  active      boolean not null default true,
-  created_at  timestamptz not null default now()
-);
-create unique index members_name_key on public.members (lower(btrim(name)));
 
 -- Supabase Auth users who are librarians. Add a row by hand after creating
 -- the librarian's login (see README).
@@ -49,15 +47,21 @@ create table public.books (
   created_at    timestamptz not null default now(),
   unique (lt_books_id, copy_number)
 );
+create index books_isbn_idx on public.books (isbn);
 
 -- A loan runs from checkout until the book is back on the shelf.
 --   returned_at   borrower put it in the return bin
 --   reshelved_at  a librarian put it back; the loan is closed
+--   due_at        three weeks after checkout; a librarian can change it
+--   reminded_at   when the last reminder email covering this loan went out
 create table public.loans (
   id              bigint generated always as identity primary key,
   book_id         bigint not null references public.books (id),
-  member_id       bigint not null references public.members (id),
+  borrower_email  text not null check (borrower_email ~ '^[^@\s]+@[^@\s]+\.[^@\s]+$'
+                                       and borrower_email = lower(borrower_email)),
   checked_out_at  timestamptz not null default now(),
+  due_at          timestamptz not null default now() + interval '21 days',
+  reminded_at     timestamptz,
   returned_at     timestamptz,
   reshelved_at    timestamptz,
   check (returned_at  is null or returned_at  >= checked_out_at),
@@ -66,29 +70,27 @@ create table public.loans (
 -- At most one open loan per copy.
 create unique index loans_one_open_per_book on public.loans (book_id)
   where reshelved_at is null;
-create index loans_member_idx on public.loans (member_id);
+create index loans_email_idx on public.loans (borrower_email);
 
 -- ------------------------------------------------------------ status view
 
--- Status comes from the open loan, so it is never stored twice.
+-- Status comes from the open loan, so it is never stored twice. No emails
+-- here: this view is public.
 create view public.catalog with (security_invoker = true) as
 select
   b.id, b.title, b.title_sort, b.authors, b.author_sort, b.isbn,
   b.publication, b.year, b.ddc, b.category, b.language, b.series,
   b.format, b.shelf, b.notes, b.copy_number,
-  l.id              as loan_id,
-  l.member_id,
-  m.name            as member_name,
   l.checked_out_at,
+  l.due_at,
   l.returned_at,
   case
     when l.id is null          then 'on_shelf'
     when l.returned_at is null then 'checked_out'
     else                            'in_bin'
-  end               as status
+  end as status
 from public.books b
-left join public.loans   l on l.book_id = b.id and l.reshelved_at is null
-left join public.members m on m.id = l.member_id
+left join public.loans l on l.book_id = b.id and l.reshelved_at is null
 where b.withdrawn_at is null;
 
 -- ------------------------------------------------------------- functions
@@ -98,135 +100,156 @@ language sql stable security definer set search_path = '' as $$
   select exists (select 1 from public.librarians where user_id = auth.uid());
 $$;
 
-create function public.checkout(p_book_id bigint, p_member_id bigint)
-returns bigint
+create function public.checkout(p_book_id bigint, p_email text)
+returns timestamptz      -- the due date
 language plpgsql security definer set search_path = '' as $$
 declare
-  v_loan bigint;
+  v_email text := lower(btrim(coalesce(p_email, '')));
+  v_due   timestamptz;
 begin
-  if auth.uid() is null then
-    raise exception 'Not signed in' using errcode = '42501';
+  if v_email !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then
+    raise exception 'Please enter a valid email address.';
   end if;
   if not exists (select 1 from public.books
                  where id = p_book_id and withdrawn_at is null) then
-    raise exception 'That book is not in the catalog';
+    raise exception 'That book is not in the catalog.';
   end if;
-  if not exists (select 1 from public.members
-                 where id = p_member_id and active) then
-    raise exception 'That name is not on the member list';
-  end if;
-  insert into public.loans (book_id, member_id)
-  values (p_book_id, p_member_id)
-  returning id into v_loan;
-  return v_loan;
+  insert into public.loans (book_id, borrower_email)
+  values (p_book_id, v_email)
+  returning due_at into v_due;
+  return v_due;
 exception
   when unique_violation then
-    raise exception 'Someone already has that book checked out';
+    raise exception 'That book is already checked out.';
 end;
 $$;
 
 -- Borrower puts the book in the return bin.
-create function public.return_loan(p_loan_id bigint) returns void
+create function public.return_book(p_book_id bigint, p_email text) returns void
 language plpgsql security definer set search_path = '' as $$
 begin
-  if auth.uid() is null then
-    raise exception 'Not signed in' using errcode = '42501';
-  end if;
   update public.loans set returned_at = now()
-   where id = p_loan_id and returned_at is null and reshelved_at is null;
+   where book_id = p_book_id and reshelved_at is null and returned_at is null
+     and borrower_email = lower(btrim(coalesce(p_email, '')));
   if not found then
-    raise exception 'That loan is already returned';
+    raise exception 'That book is not checked out to you. Put it in the return bin and a librarian will check it in.';
   end if;
 end;
 $$;
 
 -- Undo a checkout made by mistake, within 15 minutes.
-create function public.cancel_checkout(p_loan_id bigint) returns void
+create function public.cancel_checkout(p_book_id bigint, p_email text) returns void
 language plpgsql security definer set search_path = '' as $$
 begin
-  if auth.uid() is null then
-    raise exception 'Not signed in' using errcode = '42501';
-  end if;
   delete from public.loans
-   where id = p_loan_id and returned_at is null
+   where book_id = p_book_id and reshelved_at is null and returned_at is null
+     and borrower_email = lower(btrim(coalesce(p_email, '')))
      and checked_out_at > now() - interval '15 minutes';
   if not found then
-    raise exception 'Too late to undo. Return it to the bin instead.';
+    raise exception 'Too late to undo. Return it instead.';
   end if;
 end;
+$$;
+
+-- "Log in" with an email: the books it has out or in the return bin.
+create function public.my_loans(p_email text) returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+           'book_id', book_id, 'checked_out_at', checked_out_at,
+           'due_at', due_at, 'returned_at', returned_at) order by checked_out_at), '[]'::jsonb)
+    from public.loans
+   where borrower_email = lower(btrim(coalesce(p_email, ''))) and reshelved_at is null;
 $$;
 
 -- Librarian puts a book back on the shelf. Also closes a loan that was
 -- never marked returned (book found on the shelf).
-create function public.reshelve(p_loan_id bigint) returns void
+create function public.reshelve(p_book_id bigint) returns void
 language plpgsql security definer set search_path = '' as $$
 begin
   if not public.is_librarian() then
-    raise exception 'Only a librarian can reshelve' using errcode = '42501';
+    raise exception 'Only a librarian can do that.' using errcode = '42501';
   end if;
   update public.loans
      set returned_at  = coalesce(returned_at, now()),
          reshelved_at = now()
-   where id = p_loan_id and reshelved_at is null;
+   where book_id = p_book_id and reshelved_at is null;
   if not found then
-    raise exception 'That loan is already closed';
+    raise exception 'That book is already on the shelf.';
   end if;
 end;
 $$;
 
--- A member not yet on the list adds their own name. Returns the member id,
--- reusing an existing entry with the same name.
-create function public.add_member(p_name text) returns bigint
-language plpgsql security definer set search_path = '' as $$
-declare
-  v_id bigint;
-  v_name text := btrim(regexp_replace(coalesce(p_name, ''), '\s+', ' ', 'g'));
-begin
-  if auth.uid() is null then
-    raise exception 'Not signed in' using errcode = '42501';
-  end if;
-  if length(v_name) = 0 or length(v_name) > 80 then
-    raise exception 'Please enter your name (up to 80 characters)';
-  end if;
-  select id into v_id from public.members where lower(btrim(name)) = lower(v_name);
-  if v_id is not null then
-    update public.members set active = true where id = v_id;
-    return v_id;
-  end if;
-  insert into public.members (name) values (v_name) returning id into v_id;
-  return v_id;
-end;
+-- For the daily reminder job only (it uses the secret key).
+-- Borrowers who need an email today, each with every book they still have:
+--   due within 3 days, and not reminded since 3 days before the due date
+--   overdue, not reminded in the last week, and under 5 weeks overdue
+create function public.reminders_due() returns jsonb
+language sql stable security definer set search_path = '' as $$
+  with open_loans as (
+    select l.id, l.borrower_email, l.due_at, l.reminded_at, b.title, b.authors
+      from public.loans l join public.books b on b.id = l.book_id
+     where l.returned_at is null and l.reshelved_at is null
+  ), needing as (
+    select distinct borrower_email from open_loans
+     where (due_at <= now() + interval '3 days' and due_at >= now()
+            and (reminded_at is null or reminded_at < due_at - interval '3 days'))
+        or (due_at < now() and due_at > now() - interval '35 days'
+            and (reminded_at is null or reminded_at < now() - interval '7 days'))
+  )
+  select coalesce(jsonb_agg(jsonb_build_object(
+           'email', n.borrower_email,
+           'books', (select jsonb_agg(jsonb_build_object(
+                        'loan_id', o.id, 'title', o.title, 'authors', o.authors,
+                        'due_at', o.due_at) order by o.due_at)
+                       from open_loans o where o.borrower_email = n.borrower_email))), '[]'::jsonb)
+    from needing n;
+$$;
+
+create function public.mark_reminded(p_loan_ids bigint[]) returns void
+language sql security definer set search_path = '' as $$
+  update public.loans set reminded_at = now() where id = any(p_loan_ids);
 $$;
 
 -- ---------------------------------------------------------- access rules
 
-alter table public.members    enable row level security;
 alter table public.librarians enable row level security;
 alter table public.books      enable row level security;
 alter table public.loans      enable row level security;
 
--- Signed-out visitors get nothing at all.
-revoke all on public.members, public.librarians, public.books,
-              public.loans, public.catalog from anon;
-revoke execute on function public.is_librarian(), public.checkout(bigint, bigint),
-       public.return_loan(bigint), public.cancel_checkout(bigint),
-       public.reshelve(bigint), public.add_member(text) from public, anon;
-grant  execute on function public.is_librarian(), public.checkout(bigint, bigint),
-       public.return_loan(bigint), public.cancel_checkout(bigint),
-       public.reshelve(bigint), public.add_member(text) to authenticated;
+revoke all on public.librarians, public.books, public.loans, public.catalog
+  from anon, authenticated;
+revoke execute on function public.is_librarian(), public.checkout(bigint, text),
+       public.return_book(bigint, text), public.cancel_checkout(bigint, text),
+       public.my_loans(text), public.reshelve(bigint) from public;
 
--- Everyone signed in can read the catalog, member names and loans.
-create policy "signed in can read" on public.books
-  for select to authenticated using (true);
-create policy "signed in can read" on public.members
-  for select to authenticated using (true);
-create policy "signed in can read" on public.loans
-  for select to authenticated using (true);
-create policy "see own librarian row" on public.librarians
-  for select to authenticated using (user_id = auth.uid());
+grant execute on function public.is_librarian(), public.checkout(bigint, text),
+      public.return_book(bigint, text), public.cancel_checkout(bigint, text),
+      public.my_loans(text), public.reshelve(bigint) to anon, authenticated;
 
--- Only librarians change books and members directly, and fix loans.
--- Members change loans only through the functions above.
+revoke execute on function public.reminders_due(), public.mark_reminded(bigint[])
+  from public, anon, authenticated;
+grant  execute on function public.reminders_due(), public.mark_reminded(bigint[])
+  to service_role;
+
+-- The catalog is public.
+grant select on public.books, public.catalog to anon, authenticated;
+create policy "anyone reads the catalog" on public.books
+  for select to anon, authenticated
+  using (withdrawn_at is null or public.is_librarian());
+
+-- The public may read loan dates (for the status view) but not who
+-- borrowed: column privileges leave out borrower_email.
+grant select (id, book_id, checked_out_at, due_at, returned_at, reshelved_at)
+  on public.loans to anon;
+create policy "public sees loan dates" on public.loans
+  for select to anon using (true);
+
+-- Librarians: full access to books and loans. Members change loans only
+-- through the functions above.
+grant select, insert, update, delete on public.books to authenticated;
+grant select, update, delete on public.loans to authenticated;
+grant select on public.librarians to authenticated;
+
 create policy "librarians insert" on public.books
   for insert to authenticated with check (public.is_librarian());
 create policy "librarians update" on public.books
@@ -234,14 +257,12 @@ create policy "librarians update" on public.books
 create policy "librarians delete" on public.books
   for delete to authenticated using (public.is_librarian());
 
-create policy "librarians insert" on public.members
-  for insert to authenticated with check (public.is_librarian());
-create policy "librarians update" on public.members
-  for update to authenticated using (public.is_librarian()) with check (public.is_librarian());
-create policy "librarians delete" on public.members
-  for delete to authenticated using (public.is_librarian());
-
+create policy "librarians read" on public.loans
+  for select to authenticated using (public.is_librarian());
 create policy "librarians update" on public.loans
   for update to authenticated using (public.is_librarian()) with check (public.is_librarian());
 create policy "librarians delete" on public.loans
   for delete to authenticated using (public.is_librarian());
+
+create policy "see own librarian row" on public.librarians
+  for select to authenticated using (user_id = auth.uid());

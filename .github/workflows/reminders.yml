@@ -1,0 +1,26 @@
+name: Due date reminders
+
+# Emails borrowers whose books are due in 3 days or overdue.
+# Needs three repository secrets: SUPABASE_SECRET_KEY, SMTP_USER and
+# SMTP_PASSWORD (see README). Until they're set it does nothing.
+on:
+  schedule:
+    - cron: "37 6 * * *"   # daily, 09:37 Istanbul time
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  remind:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 scripts/send_reminders.py
+        env:
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}

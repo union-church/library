@@ -22,7 +22,15 @@ function getDetector() {
           }
         } catch { /* fall through to the WebAssembly reader */ }
       }
-      const { BarcodeDetector } = await import(PONYFILL);
+      const { BarcodeDetector, prepareZXingModule, ZXING_WASM_VERSION } = await import(PONYFILL);
+      // Load the reader's WebAssembly from the same CDN host as the rest.
+      prepareZXingModule({
+        overrides: {
+          locateFile: (file, prefix) => file.endsWith(".wasm")
+            ? `https://cdn.jsdelivr.net/npm/zxing-wasm@${ZXING_WASM_VERSION}/dist/reader/${file}`
+            : prefix + file,
+        },
+      });
       return new BarcodeDetector({ formats: FORMATS });
     })();
     detectorPromise.catch(() => { detectorPromise = null; });
@@ -32,7 +40,7 @@ function getDetector() {
 
 // Opens a full-screen camera view. Resolves with the scanned (or typed)
 // code, or null if the person cancels.
-export function scanBarcode({ prompt = "Point the camera at the barcode on the back cover." } = {}) {
+export function scanBarcode({ prompt = "Point the camera at the barcode." } = {}) {
   return new Promise((resolve) => {
     const overlay = document.createElement("div");
     overlay.className = "scanner";
@@ -48,7 +56,7 @@ export function scanBarcode({ prompt = "Point the camera at the barcode on the b
                  placeholder="Or type the ISBN" aria-label="ISBN">
           <button class="btn">Go</button>
         </form>
-        <button type="button" class="btn ghost scanner-cancel">Cancel</button>
+        <button type="button" class="btn plain scanner-cancel">Cancel</button>
       </div>`;
     document.body.appendChild(overlay);
     document.body.classList.add("no-scroll");

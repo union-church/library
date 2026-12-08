@@ -1,6 +1,6 @@
 name: Weekly backup
 
-# Saves the book list (no member names or loans) to data/books.csv.
+# Saves the book list (no borrower names or loans) to data/books.csv.
 # Also keeps the free Supabase project from pausing.
 on:
   schedule:
@@ -19,11 +19,6 @@ jobs:
         with:
           python-version: "3.12"
       - run: python3 scripts/backup_books.py
-        env:
-          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
-          SUPABASE_KEY: ${{ vars.SUPABASE_KEY }}
-          MEMBER_EMAIL: ${{ vars.MEMBER_EMAIL }}
-          LIBRARY_PASSCODE: ${{ secrets.LIBRARY_PASSCODE }}
       - name: Commit backup
         run: |
           git config user.name "library-backup"
