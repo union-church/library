@@ -883,4 +883,4 @@ update public.books b set cover_url = c.url from (values
   ('267815456', 'https://covers.openlibrary.org/b/id/561747-M.jpg'),
   ('271556098', 'https://covers.openlibrary.org/b/id/9555645-M.jpg'),
   ('299386798', 'https://covers.openlibrary.org/b/id/13292299-M.jpg')
-) as c(lt, url) where b.lt_books_id = c.lt::bigint and b.cover_url is null;
+) as c(lt, url) where b.lt_books_id = c.lt and b.cover_url is null;

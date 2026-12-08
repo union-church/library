@@ -87,7 +87,7 @@ def save(known):
                 ") as c(isbn, url) where b.isbn = c.isbn and b.cover_url is null;"]
     if by_lt:
         sql += ["update public.books b set cover_url = c.url from (values", values(by_lt),
-                ") as c(lt, url) where b.lt_books_id = c.lt::bigint and b.cover_url is null;"]
+                ") as c(lt, url) where b.lt_books_id = c.lt and b.cover_url is null;"]
     (ROOT / "supabase/covers.sql").write_text("\n".join(sql) + "\n", encoding="utf-8")
 
 
