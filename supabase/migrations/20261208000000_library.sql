@@ -259,3 +259,19 @@ create policy "librarians delete" on public.loans
 
 create policy "see own librarian row" on public.librarians
   for select to authenticated using (user_id = auth.uid());
+
+-- The shared librarian login becomes a librarian as soon as it is created.
+create or replace function public.grant_shared_librarian()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if new.email = 'librarian@uci-library.invalid' then
+    insert into public.librarians (user_id, note)
+    values (new.id, 'shared librarian login')
+    on conflict (user_id) do nothing;
+  end if;
+  return new;
+end $$;
+revoke execute on function public.grant_shared_librarian() from public, anon, authenticated;
+drop trigger if exists grant_shared_librarian on auth.users;
+create trigger grant_shared_librarian after insert or update of email on auth.users
+  for each row execute function public.grant_shared_librarian();

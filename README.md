@@ -98,12 +98,7 @@ If the database ever needs rebuilding in a new Supabase project:
 2. **Authentication → Sign In / Providers:** turn off "Allow new users to sign up".
 3. **Authentication → Users → Add user:** create the shared librarian
    login `librarian@uci-library.invalid` with the librarian password (tick
-   Auto Confirm), then:
-   ```sql
-   insert into public.librarians (user_id, note)
-   select id, 'shared librarian login' from auth.users
-   where email = 'librarian@uci-library.invalid';
-   ```
+   Auto Confirm). The migration makes that login a librarian automatically.
 4. Put the project URL and **publishable** key in `site/config.js`.
 5. **Settings → Pages → Source: GitHub Actions.** Pushing to `main` deploys the site.
 
