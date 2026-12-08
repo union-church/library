@@ -4,3 +4,4 @@ librarything_*.json
 .env
 .DS_Store
 supabase/.temp/
+__pycache__/
