@@ -33,8 +33,13 @@ borrower's email on their phone. On another device they "log in" under
 My Books with just their email.
 
 All librarians (the pastors) share one password. Sign in from the
-**Librarian** link at the bottom of any page. A signed-in librarian can
-change the password from the Librarian page; tell the others when you do.
+**Librarian** link at the bottom of any page. To change the password, open
+Supabase → **Authentication → Users**, pick `librarian@uci-library.invalid`
+and set a new one; tell the others when you do.
+
+The catalog lists each title once (1,066 titles), with its copies
+(1,282 books). LibraryThing counts each duplicate copy as its own record,
+which is why its export has 1,267.
 
 Because there are no passwords, anyone who knows someone's email could see
 which books they have out. That's the trade-off for not having accounts.

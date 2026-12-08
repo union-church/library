@@ -7,7 +7,7 @@ Usage:
 Asks Open Library by ISBN (many per request), then Open Library search by
 ISBN, then Google Books, then Open Library search by title and author (a
 cover from another edition of the same book; this also covers books with no
-ISBN). Results go to data/covers.csv (key, cover_url; the key is the ISBN,
+ISBN), then Amazon's product images. Results go to data/covers.csv (key, cover_url; the key is the ISBN,
 or lt:<LibraryThing id> for books without one; empty when nothing was
 found), saved as it goes. supabase/covers.sql applies them to the books
 table. Re-running only looks up keys not already in data/covers.csv.
@@ -66,6 +66,26 @@ def google(isbn):
         if url:
             return url.replace("http://", "https://").replace("&edge=curl", "")
     return None
+
+
+def isbn10(isbn):
+    if not isbn.startswith("978"):
+        return None
+    body = isbn[3:12]
+    check = (11 - sum((10 - n) * int(d) for n, d in enumerate(body)) % 11) % 11
+    return body + ("X" if check == 10 else str(check))
+
+
+def amazon(isbn):
+    """Amazon's product image by ISBN-10. A missing one comes back as a tiny GIF."""
+    ten = isbn10(isbn)
+    if not ten:
+        return None
+    url = f"https://images-na.ssl-images-amazon.com/images/P/{ten}.01.MZZZZZZZ.jpg"
+    req = urllib.request.Request(url, headers=UA)
+    with urllib.request.urlopen(req, timeout=20) as r:
+        body = r.read()
+    return url if r.headers.get("content-type", "").startswith("image/jpeg") and len(body) > 1000 else None
 
 
 def save(known):
@@ -164,6 +184,10 @@ def main():
     one_by_one("Open Library title search", left, known,
                lambda k: ol_search({"title": books[k][0], "author": books[k][1]}),
                record_misses=True)
+
+    # 5. Amazon's product images, for every ISBN still without a cover.
+    left = [k for k in sorted(books) if not known.get(k) and not k.startswith("lt:")]
+    one_by_one("Amazon", left, known, amazon)
 
     total = sum(1 for k in books if known.get(k))
     print(f"Covers for {total} of {len(books)} books")

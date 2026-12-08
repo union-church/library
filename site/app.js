@@ -344,7 +344,9 @@ function viewCatalog() {
       (!state.category || t.category === state.category) &&
       (!state.availableOnly || t.copies.some((c) => !isOut(c))) &&
       words.every((w) => t._s.includes(w)));
-    app.querySelector("#count").textContent = `${hits.length} ${hits.length === 1 ? "title" : "titles"}`;
+    const copies = hits.reduce((n, t) => n + t.copies.length, 0);
+    app.querySelector("#count").textContent = `${hits.length.toLocaleString("en")} ${hits.length === 1 ? "title" : "titles"}`
+      + (copies !== hits.length ? `, ${copies.toLocaleString("en")} books` : "");
     app.querySelector("#list").innerHTML = hits.slice(0, state.shown).map(titleItem).join("");
     app.querySelector("#more").hidden = hits.length <= state.shown;
   };
@@ -389,7 +391,7 @@ function viewTitle(t) {
     </div>
     ${controls(t.copies)}
     <dl>${facts.map(([k, v]) => `<dt>${k}</dt><dd>${h(v)}</dd>`).join("")}</dl>
-    ${t.copies.length > 1 || state.librarian ? `<h2>Copies</h2>
+    ${state.librarian ? `<h2>Copies</h2>
       <ul class="copies">${t.copies.map(copyLine).join("")}</ul>` : ""}`;
 }
 
@@ -510,16 +512,7 @@ function viewAdmin() {
     <h2>Download</h2>
     <p class="small"><button class="link" data-dl="books">Books</button> ·
       <button class="link" data-dl="loans">Loan history</button></p>
-    <p class="quiet small">Loan history is only kept in Supabase. Download a copy now and then.</p>
-
-    <h2>Librarian password</h2>
-    <form class="checkout" id="pw">
-      <div class="row">
-        <input name="pass" type="password" autocomplete="new-password" minlength="8" required placeholder="New password">
-        <button class="btn plain">Change</button>
-      </div>
-      <p class="quiet small">Everyone who signs in as librarian uses this password.</p>
-    </form>`;
+    <p class="quiet small">Loan history is only kept in Supabase. Download a copy now and then.</p>`;
 
   app.querySelector("#allBin")?.addEventListener("click", async (e) => {
     if (!confirm(`Reshelve all ${bin.length} books in the bin?`)) return;
@@ -531,11 +524,6 @@ function viewAdmin() {
     render();
   });
   app.querySelectorAll("[data-dl]").forEach((el) => el.onclick = () => run(() => download(el.dataset.dl)));
-  app.querySelector("#pw").onsubmit = async (e) => {
-    e.preventDefault();
-    const password = e.target.pass.value;
-    if (await run(async () => must(await sb.auth.updateUser({ password })), "Librarian password changed.")) e.target.reset();
-  };
 }
 
 function csv(rows, cols) {
