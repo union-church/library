@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#24453a">
+  <title>Church Library</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📚</text></svg>">
+</head>
+<body>
+  <header class="topbar">
+    <a href="#/" class="brand" id="brand">Church Library</a>
+    <button class="who" id="who" hidden></button>
+  </header>
+  <main id="app"><p class="muted center pad">Loading…</p></main>
+  <nav class="tabs" id="tabs" hidden>
+    <a href="#/" data-tab="catalog"><span aria-hidden="true">⌕</span>Catalog</a>
+    <button type="button" id="scanTab" class="scan-tab"><span aria-hidden="true">▥</span>Scan</button>
+    <a href="#/mine" data-tab="mine"><span aria-hidden="true">☰</span>My books</a>
+    <a href="#/admin" data-tab="admin" id="adminTab" hidden><span aria-hidden="true">✎</span>Librarian</a>
+  </nav>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

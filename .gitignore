@@ -1,0 +1,6 @@
+# Raw LibraryThing exports: keep out of the public repo.
+librarything_*.json
+*.tsv
+.env
+.DS_Store
+supabase/.temp/
