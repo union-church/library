@@ -1,6 +1,6 @@
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/+esm";
 import config from "./config.js?v=__V__";
-import { scanBarcode } from "./scanner.js?v=__V__";
+import { scanBarcode, scanMany } from "./scanner.js?v=__V__";
 
 const sb = createClient(config.supabaseUrl, config.supabaseKey);
 const app = document.getElementById("app");
@@ -505,7 +505,8 @@ function viewAdmin() {
       <span class="quiet small"> · ${extra}</span></span>${tools}</li>`;
   app.innerHTML = `
     <h1>Librarian</h1>
-    <div class="actions"><a class="btn" href="#/add">Add a book</a></div>
+    <div class="actions"><a class="btn" href="#/add">Add a book</a>
+      <a class="btn" href="#/bulk">Scan several books</a></div>
 
     <h2>Return bin (${bin.length})</h2>
     ${bin.length ? `<ul class="copies">${bin.map((b) => row(b, `${who(b)}, returned ${fmtDate(b.returned_at)}`,
@@ -588,7 +589,9 @@ async function lookupIsbn(isbn) {
     }
   } catch { /* try the next source */ }
   try {
-    const r = await fetch(`https://www.googleapis.com/books/v1/volumes?q=isbn:${isbn}`);
+    const gb = `https://www.googleapis.com/books/v1/volumes?q=isbn:${isbn}`;
+    let r = await fetch(gb);
+    if (r.status === 429) { await new Promise((ok) => setTimeout(ok, 1500)); r = await fetch(gb); }
     const v = (await r.json()).items?.[0]?.volumeInfo;
     if (v) {
       const year = /\d{4}/.exec(v.publishedDate || "")?.[0] || "";
@@ -617,7 +620,7 @@ function viewForm(id, params) {
   if (!state.librarian) return viewLibrarianLogin();
   const editing = id ? book(id) : null;
   if (id && !editing) { app.innerHTML = `<p>Book not found.</p>`; return; }
-  const b = editing || { isbn: params.get("isbn") || "", language: "English" };
+  const b = editing || { isbn: params.get("isbn") || "", language: guessLanguage(params.get("isbn")) || "English" };
   const cats = [...new Set(state.books.map((x) => x.category).filter(Boolean))].sort();
   app.innerHTML = `
     <h1>${editing ? "Edit book" : "Add a book"}</h1>
@@ -645,6 +648,7 @@ function viewForm(id, params) {
     for (const [k, v] of Object.entries(d)) {
       if (v && form.elements[k] && !form.elements[k].value) form.elements[k].value = v;
     }
+    if (d.language && form.elements.language.value === "English") form.elements.language.value = d.language;
     if (d.ddc && !form.elements.category.value) form.elements.category.value = categoryFor(d.ddc);
   };
   const doLookup = async () => {
@@ -712,6 +716,122 @@ function viewForm(id, params) {
   });
 }
 
+// ------------------------------------------------------- scan several books
+
+// ISBN groups used by Turkish publishers: 975, 9944, 605, 625.
+const guessLanguage = (isbn) => /^978(975|9944|605|625)/.test(String(isbn || "")) ? "Turkish" : "";
+
+// ISBNs the scanner couldn't find online, kept on this device until they're added by hand.
+const ASIDE_KEY = "uci-library.aside";
+const getAside = () => { try { return JSON.parse(localStorage.getItem(ASIDE_KEY)) || []; } catch { return []; } };
+const saveAside = (list) => { try { localStorage.setItem(ASIDE_KEY, JSON.stringify([...new Set(list)])); } catch { /* private mode */ } };
+
+// Look-ups go one at a time so a fast run of scans doesn't trip the free services' limits.
+let lookupChain = Promise.resolve();
+const lookupQueued = (isbn) => {
+  const p = lookupChain.then(() => lookupIsbn(isbn));
+  lookupChain = p.catch(() => {});
+  return p;
+};
+
+const COPY_FIELDS = ["title", "title_sort", "authors", "author_sort", "isbn", "publication", "year",
+  "ddc", "category", "language", "series", "format", "cover_url"];
+const bulkAdded = [];       // books added in this visit, newest first
+const inflight = new Set();
+
+async function bulkHandle(code) {
+  const isbn = toIsbn13(code);
+  if (!/^97[89]\d{10}$/.test(isbn)) return { kind: "bad", text: `${code}: not a book (ISBN) barcode` };
+  if (inflight.has(isbn)) return { kind: "dupe", text: `${isbn}: already being added` };
+
+  const have = state.books.filter((b) => b.isbn === isbn);
+  if (have.length) {
+    const src = have[0];
+    const name = splitTitle(src.title).main;
+    return {
+      kind: "dupe",
+      text: `Already in the catalog: ${name} (${have.length} ${have.length === 1 ? "copy" : "copies"}).`,
+      action: {
+        label: "Add another copy",
+        run: async () => {
+          const n = state.books.filter((b) => b.isbn === isbn).length;
+          const row = Object.fromEntries(COPY_FIELDS.map((k) => [k, src[k] ?? null]));
+          const [added] = must(await sb.from("books").insert([{ ...row, copy_number: n + 1 }]).select("id"));
+          await refreshBook(added.id);
+          bulkAdded.unshift({ id: added.id, title: src.title });
+          return `Added copy ${n + 1} of ${name}.`;
+        },
+      },
+    };
+  }
+
+  inflight.add(isbn);
+  try {
+    let found;
+    try { found = await lookupQueued(isbn); } catch { found = null; }
+    if (!found?.title) {
+      saveAside([...getAside(), isbn]);
+      return { kind: "aside", text: `${isbn}: not found online, set aside` };
+    }
+    const row = {
+      title: found.title,
+      title_sort: titleSort(found.title),
+      authors: found.authors || null,
+      author_sort: found.authors ? authorSort(found.authors) : null,
+      isbn,
+      publication: found.publication || null,
+      year: found.year ? Number(found.year) : null,
+      ddc: found.ddc || null,
+      category: found.ddc ? categoryFor(found.ddc) || null : null,
+      language: found.language || guessLanguage(isbn) || "English",
+      cover_url: found.cover_url || null,
+      copy_number: 1,
+    };
+    try {
+      const [added] = must(await sb.from("books").insert([row]).select("id"));
+      await refreshBook(added.id);
+      bulkAdded.unshift({ id: added.id, title: row.title });
+    } catch (e) {
+      saveAside([...getAside(), isbn]);
+      return { kind: "aside", text: `${isbn}: couldn't save (${errText(e)}), set aside` };
+    }
+    saveAside(getAside().filter((x) => x !== isbn));
+    return { kind: "ok", text: `Added: ${splitTitle(row.title).main}` };
+  } finally {
+    inflight.delete(isbn);
+  }
+}
+
+function viewBulk() {
+  current = [];
+  if (!state.librarian) return viewLibrarianLogin();
+  // Anything added since (by hand, say) no longer needs setting aside.
+  const aside = getAside().filter((i) => !state.books.some((b) => b.isbn === i));
+  saveAside(aside);
+  app.innerHTML = `
+    <h1>Scan several books</h1>
+    <p class="quiet">Hold each book's barcode to the camera, one after another. Books found online are
+      added straight away. Any that can't be found are set aside here, so you can keep going and add them by hand later.</p>
+    <div class="actions"><button type="button" class="btn" id="bulkScan">Start scanning</button>
+      <a href="#/admin">Back</a></div>
+    ${bulkAdded.length ? `<h2>Added so far (${bulkAdded.length})</h2>
+      <ul class="plain">${bulkAdded.map((b) => `<li><span>${h(splitTitle(b.title).main)}</span>
+        <a href="#/edit/${b.id}">Edit</a></li>`).join("")}</ul>` : ""}
+    <h2>Set aside (${aside.length})</h2>
+    ${aside.length ? `<ul class="plain">${aside.map((i) => `<li><span>${h(i)}</span>
+        <span><a href="#/add?isbn=${encodeURIComponent(i)}">Add by hand</a> ·
+        <button type="button" class="link small" data-forget="${h(i)}">Forget</button></span></li>`).join("")}</ul>
+      <p class="quiet small">Saved on this device only.</p>`
+      : `<p class="quiet">Nothing set aside.</p>`}`;
+  app.querySelector("#bulkScan").onclick = async () => {
+    await scanMany({ onCode: bulkHandle });
+    render();
+  };
+  app.querySelectorAll("[data-forget]").forEach((b) => {
+    b.onclick = () => { saveAside(getAside().filter((x) => x !== b.dataset.forget)); render(); };
+  });
+}
+
 // ----------------------------------------------------------------- router
 
 function chrome(route) {
@@ -735,6 +855,7 @@ function render() {
     case "isbn": return viewIsbn(parts[1] || "");
     case "mine": return viewMine();
     case "admin": return viewAdmin();
+    case "bulk": return viewBulk();
     case "add": return viewForm(null, new URLSearchParams(query));
     case "edit": return viewForm(parts[1], new URLSearchParams(query));
     default: location.hash = "#/";
