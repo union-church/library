@@ -8,7 +8,7 @@ Usage:
 Asks Open Library by ISBN (many per request), then Open Library search by
 ISBN, then Google Books, then Open Library search by title and author (a
 cover from another edition of the same book; this also covers books with no
-ISBN), then Amazon's product images. Results go to data/covers.csv (key, cover_url; the key is the ISBN,
+ISBN), then Amazon's product images, then Google Books' cover images. Results go to data/covers.csv (key, cover_url; the key is the ISBN,
 or lt:<LibraryThing id> for books without one; empty when nothing was
 found), saved as it goes. supabase/covers.sql applies them to the books
 table. Re-running only looks up keys not already in data/covers.csv.
@@ -18,6 +18,7 @@ Books without a cover get a plain stand-in drawn by the site.
 """
 
 import csv
+import hashlib
 import json
 import sys
 import time
@@ -78,14 +79,30 @@ def isbn10(isbn):
     return body + ("X" if check == 10 else str(check))
 
 
-# Amazon sends a grey "cover image not available" picture for these.
-AMAZON_PLACEHOLDERS = {"9780687440979"}
+# Image sites send a "cover image not available" picture for these, and
+# 9780000000002 is a dummy ISBN that matches someone else's book.
+SKIP = {"9780687440979", "9780000000002"}
+# Google's "no cover" pictures, by MD5.
+GOOGLE_PLACEHOLDERS = {"d7c21c65fc861fc5128753e9e091b23c", "e89e0e364e83c0ecfba5da41007c9a2c"}
+
+
+def google_image(isbn):
+    """Google Books' cover image by ISBN (no API key needed)."""
+    if isbn in SKIP:
+        return None
+    url = f"https://books.google.com/books/content?vid=ISBN{isbn}&printsec=frontcover&img=1&zoom=1"
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        body = r.read()
+    if not r.headers.get("content-type", "").startswith("image/") or len(body) < 1000:
+        return None
+    return None if hashlib.md5(body).hexdigest() in GOOGLE_PLACEHOLDERS else url
 
 
 def amazon(isbn):
     """Amazon's product image by ISBN-10. A missing one comes back as a tiny GIF."""
     ten = isbn10(isbn)
-    if not ten or isbn in AMAZON_PLACEHOLDERS:
+    if not ten or isbn in SKIP:
         return None
     url = f"https://images-na.ssl-images-amazon.com/images/P/{ten}.01.MZZZZZZZ.jpg"
     req = urllib.request.Request(url, headers=UA)
@@ -197,6 +214,10 @@ def main():
     # 5. Amazon's product images, for every ISBN still without a cover.
     left = [k for k in sorted(books) if not known.get(k) and not k.startswith("lt:")]
     one_by_one("Amazon", left, known, amazon)
+
+    # 6. Google Books' cover images, for every ISBN still without a cover.
+    left = [k for k in sorted(books) if not known.get(k) and not k.startswith("lt:")]
+    one_by_one("Google Books images", left, known, google_image)
 
     total = sum(1 for k in books if known.get(k))
     print(f"Covers for {total} of {len(books)} books")

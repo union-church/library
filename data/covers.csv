@@ -99,6 +99,7 @@ key,cover_url
 9780310331902,https://covers.openlibrary.org/b/id/171143-M.jpg
 9780310333128,https://covers.openlibrary.org/b/id/681628-M.jpg
 9780310337102,https://covers.openlibrary.org/b/id/10980127-M.jpg
+9780310338390,https://books.google.com/books/content?vid=ISBN9780310338390&printsec=frontcover&img=1&zoom=1
 9780310363118,https://images-na.ssl-images-amazon.com/images/P/031036311X.01.MZZZZZZZ.jpg
 9780310364306,https://covers.openlibrary.org/b/id/7938055-M.jpg
 9780310364405,https://covers.openlibrary.org/b/id/7938055-M.jpg
@@ -161,7 +162,7 @@ key,cover_url
 9780343805401,https://covers.openlibrary.org/b/id/11219199-M.jpg
 9780385005159,https://covers.openlibrary.org/b/id/8167108-M.jpg
 9780385037617,https://covers.openlibrary.org/b/id/238122-M.jpg
-9780385113168,
+9780385113168,https://books.google.com/books/content?vid=ISBN9780385113168&printsec=frontcover&img=1&zoom=1
 9780385126137,https://covers.openlibrary.org/b/id/12548192-M.jpg
 9780385126168,https://covers.openlibrary.org/b/id/11045083-M.jpg
 9780385148030,https://covers.openlibrary.org/b/id/7374955-M.jpg
@@ -316,8 +317,8 @@ key,cover_url
 9780802881366,https://covers.openlibrary.org/b/id/573406-M.jpg
 9780802881618,https://covers.openlibrary.org/b/id/13239657-M.jpg
 9780802881625,https://covers.openlibrary.org/b/id/13239659-M.jpg
-9780802881632,
-9780802881649,
+9780802881632,https://books.google.com/books/content?vid=ISBN9780802881632&printsec=frontcover&img=1&zoom=1
+9780802881649,https://books.google.com/books/content?vid=ISBN9780802881649&printsec=frontcover&img=1&zoom=1
 9780804221245,https://covers.openlibrary.org/b/id/8175695-M.jpg
 9780804231015,https://covers.openlibrary.org/b/id/577093-M.jpg
 9780805410358,
@@ -371,7 +372,7 @@ key,cover_url
 9780830814053,https://covers.openlibrary.org/b/id/633213-M.jpg
 9780830814060,https://covers.openlibrary.org/b/id/633214-M.jpg
 9780830814398,https://covers.openlibrary.org/b/id/633238-M.jpg
-9780830816040,
+9780830816040,https://books.google.com/books/content?vid=ISBN9780830816040&printsec=frontcover&img=1&zoom=1
 9780830816200,https://covers.openlibrary.org/b/id/8514606-M.jpg
 9780830816507,https://covers.openlibrary.org/b/id/15179875-M.jpg
 9780830816576,https://covers.openlibrary.org/b/id/633422-M.jpg
@@ -387,7 +388,7 @@ key,cover_url
 9780830834723,https://covers.openlibrary.org/b/id/11631869-M.jpg
 9780830839100,https://covers.openlibrary.org/b/id/11578180-M.jpg
 9780830853649,https://covers.openlibrary.org/b/id/634310-M.jpg
-9780834000261,
+9780834000261,https://books.google.com/books/content?vid=ISBN9780834000261&printsec=frontcover&img=1&zoom=1
 9780834106840,https://covers.openlibrary.org/b/id/13133045-M.jpg
 9780834122093,https://covers.openlibrary.org/b/id/634869-M.jpg
 9780838640777,https://covers.openlibrary.org/b/id/4759364-M.jpg
@@ -564,7 +565,7 @@ key,cover_url
 9780875083704,https://covers.openlibrary.org/b/id/681745-M.jpg
 9780875092508,https://covers.openlibrary.org/b/id/10016775-M.jpg
 9780875093666,https://covers.openlibrary.org/b/id/6938561-M.jpg
-9780875095387,
+9780875095387,https://books.google.com/books/content?vid=ISBN9780875095387&printsec=frontcover&img=1&zoom=1
 9780875096032,https://covers.openlibrary.org/b/id/11001900-M.jpg
 9780875096261,https://covers.openlibrary.org/b/id/11643054-M.jpg
 9780875481296,https://covers.openlibrary.org/b/id/8552246-M.jpg
@@ -583,7 +584,7 @@ key,cover_url
 9780877844617,https://covers.openlibrary.org/b/id/8284247-M.jpg
 9780877844648,https://covers.openlibrary.org/b/id/633812-M.jpg
 9780877845256,https://covers.openlibrary.org/b/id/8199204-M.jpg
-9780877845324,
+9780877845324,https://books.google.com/books/content?vid=ISBN9780877845324&printsec=frontcover&img=1&zoom=1
 9780877845539,https://covers.openlibrary.org/b/id/633121-M.jpg
 9780877846130,https://covers.openlibrary.org/b/id/12520671-M.jpg
 9780877847120,https://covers.openlibrary.org/b/id/14302188-M.jpg
@@ -605,7 +606,7 @@ key,cover_url
 9780877880073,https://covers.openlibrary.org/b/id/671805-M.jpg
 9780877880523,https://covers.openlibrary.org/b/id/671835-M.jpg
 9780877880998,https://covers.openlibrary.org/b/id/671869-M.jpg
-9780877882404,
+9780877882404,https://books.google.com/books/content?vid=ISBN9780877882404&printsec=frontcover&img=1&zoom=1
 9780877882985,
 9780877883098,https://covers.openlibrary.org/b/id/671948-M.jpg
 9780877885269,https://covers.openlibrary.org/b/id/672009-M.jpg
@@ -680,9 +681,9 @@ key,cover_url
 9780896932661,https://covers.openlibrary.org/b/id/8163567-M.jpg
 9780896935365,https://covers.openlibrary.org/b/id/7983424-M.jpg
 9780896935754,https://covers.openlibrary.org/b/id/9618260-M.jpg
-9780896935846,
+9780896935846,https://books.google.com/books/content?vid=ISBN9780896935846&printsec=frontcover&img=1&zoom=1
 9780896937703,https://covers.openlibrary.org/b/id/6946148-M.jpg
-9780896937833,
+9780896937833,https://books.google.com/books/content?vid=ISBN9780896937833&printsec=frontcover&img=1&zoom=1
 9780898400298,https://covers.openlibrary.org/b/id/11624791-M.jpg
 9780898401240,https://covers.openlibrary.org/b/id/6633073-M.jpg
 9780898690804,https://covers.openlibrary.org/b/id/4772247-M.jpg
@@ -795,7 +796,7 @@ key,cover_url
 9781550111514,https://covers.openlibrary.org/b/id/15434560-M.jpg
 9781554520237,
 9781556610905,https://covers.openlibrary.org/b/id/778216-M.jpg
-9781557485281,
+9781557485281,https://books.google.com/books/content?vid=ISBN9781557485281&printsec=frontcover&img=1&zoom=1
 9781563206580,https://images-na.ssl-images-amazon.com/images/P/1563206587.01.MZZZZZZZ.jpg
 9781563991219,https://covers.openlibrary.org/b/id/799286-M.jpg
 9781564764171,https://covers.openlibrary.org/b/id/12848262-M.jpg
@@ -849,7 +850,7 @@ key,cover_url
 9781601422217,https://covers.openlibrary.org/b/id/7895752-M.jpg
 9781602600157,https://covers.openlibrary.org/b/id/2979442-M.jpg
 9781605931869,https://covers.openlibrary.org/b/id/8940595-M.jpg
-9781613641460,
+9781613641460,https://books.google.com/books/content?vid=ISBN9781613641460&printsec=frontcover&img=1&zoom=1
 9781620328392,https://covers.openlibrary.org/b/id/7994714-M.jpg
 9781627077354,https://covers.openlibrary.org/b/id/15432525-M.jpg
 9781629953830,https://images-na.ssl-images-amazon.com/images/P/1629953830.01.MZZZZZZZ.jpg
@@ -927,7 +928,7 @@ key,cover_url
 9781873166321,https://covers.openlibrary.org/b/id/11512250-M.jpg
 9781875245093,
 9781875245178,https://covers.openlibrary.org/b/id/922970-M.jpg
-9781876326173,
+9781876326173,https://books.google.com/books/content?vid=ISBN9781876326173&printsec=frontcover&img=1&zoom=1
 9781876326517,https://covers.openlibrary.org/b/id/923295-M.jpg
 9781877864728,https://covers.openlibrary.org/b/id/923884-M.jpg
 9781880828861,https://covers.openlibrary.org/b/id/5547850-M.jpg
@@ -1010,8 +1011,8 @@ key,cover_url
 9786056194467,https://covers.openlibrary.org/b/id/12261747-M.jpg
 9786057102300,
 9786058517400,https://images-na.ssl-images-amazon.com/images/P/6058517400.01.MZZZZZZZ.jpg
-9788171097333,
-9788171098668,
+9788171097333,https://books.google.com/books/content?vid=ISBN9788171097333&printsec=frontcover&img=1&zoom=1
+9788171098668,https://books.google.com/books/content?vid=ISBN9788171098668&printsec=frontcover&img=1&zoom=1
 9788190127738,
 9788756811750,
 9788988224038,
@@ -1038,7 +1039,7 @@ key,cover_url
 9789963565139,
 9789971972240,https://covers.openlibrary.org/b/id/2305251-M.jpg
 9789971972684,https://covers.openlibrary.org/b/id/1056133-M.jpg
-9798874902308,
+9798874902308,https://books.google.com/books/content?vid=ISBN9798874902308&printsec=frontcover&img=1&zoom=1
 lt:264904687,https://covers.openlibrary.org/b/id/7341772-M.jpg
 lt:264905884,https://covers.openlibrary.org/b/id/9001786-M.jpg
 lt:264920032,
