@@ -15,7 +15,7 @@ const state = {
   books: null,         // one row per copy, from the public catalog
   titles: [],          // copies grouped by title
   loans: new Map(),    // book_id -> open loan with borrower email (librarians only)
-  query: "", category: "", availableOnly: false, shown: PAGE,
+  query: "", category: "", availableOnly: false, sortBy: "title", shown: PAGE,
 };
 
 // ---------------------------------------------------------------- helpers
@@ -162,6 +162,7 @@ function regroup() {
       category: first.category,
       series: first.series || t.extra,
       sort: fold(first.title_sort || first.title),
+      authorKey: fold(first.author_sort || authorSort(first.authors) || "\uffff"),
       _s: fold([first.title, first.authors, first.series, first.category,
         ...copies.map((c) => c.isbn)].join(" ")),
     };
@@ -333,6 +334,10 @@ function viewCatalog() {
         <option value="">All categories</option>
         ${cats.map((c) => `<option ${c === state.category ? "selected" : ""}>${h(c)}</option>`).join("")}
       </select>
+      <select id="sortBy" aria-label="Sort by">
+        <option value="title" ${state.sortBy === "title" ? "selected" : ""}>Sort by title</option>
+        <option value="author" ${state.sortBy === "author" ? "selected" : ""}>Sort by author</option>
+      </select>
       <label class="inline"><input type="checkbox" id="avail" ${state.availableOnly ? "checked" : ""}> Available</label>
     </div>
     <p class="count" id="count"></p>
@@ -344,6 +349,9 @@ function viewCatalog() {
       (!state.category || t.category === state.category) &&
       (!state.availableOnly || t.copies.some((c) => !isOut(c))) &&
       words.every((w) => t._s.includes(w)));
+    if (state.sortBy === "author") {
+      hits.sort((a, b) => a.authorKey.localeCompare(b.authorKey) || a.sort.localeCompare(b.sort));
+    }
     const copies = hits.reduce((n, t) => n + t.copies.length, 0);
     app.querySelector("#count").textContent = `${hits.length.toLocaleString("en")} ${hits.length === 1 ? "title" : "titles"}`
       + (copies !== hits.length ? `, ${copies.toLocaleString("en")} books` : "");
@@ -353,6 +361,7 @@ function viewCatalog() {
   draw();
   app.querySelector("#q").oninput = (e) => { state.query = e.target.value; state.shown = PAGE; draw(); };
   app.querySelector("#cat").onchange = (e) => { state.category = e.target.value; state.shown = PAGE; draw(); };
+  app.querySelector("#sortBy").onchange = (e) => { state.sortBy = e.target.value; state.shown = PAGE; draw(); };
   app.querySelector("#avail").onchange = (e) => { state.availableOnly = e.target.checked; state.shown = PAGE; draw(); };
   app.querySelector("#more").onclick = () => { state.shown += PAGE * 2; draw(); };
 }
