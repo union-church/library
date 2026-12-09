@@ -162,6 +162,8 @@ function regroup() {
       category: first.category,
       series: first.series || t.extra,
       sort: fold(first.title_sort || first.title),
+      addedAt: copies.reduce((m, c) => ((c.created_at || "") > m ? c.created_at : m), ""),
+      lastId: Math.max(...copies.map((c) => c.id)),
       authorKey: fold(first.author_sort || authorSort(first.authors) || "\uffff"),
       _s: fold([first.title, first.authors, first.series, first.category,
         ...copies.map((c) => c.isbn)].join(" ")),
@@ -339,6 +341,7 @@ function titleItem(t) {
       <span class="title">${h(t.main)}</span>
       ${t.sub ? `<span class="subtitle">${h(t.sub)}</span>` : ""}
       <span class="author">${h(t.authors || "Unknown author")}</span>
+      ${state.sortBy === "new" && t.addedAt ? `<span class="subtitle">Added ${fmtDate(t.addedAt)}</span>` : ""}
       <span class="meta">${availability(t.copies)}</span>
     </span></a></li>`;
 }
@@ -357,6 +360,7 @@ function viewCatalog() {
       <select id="sortBy" aria-label="Sort by">
         <option value="title" ${state.sortBy === "title" ? "selected" : ""}>Sort by title</option>
         <option value="author" ${state.sortBy === "author" ? "selected" : ""}>Sort by author</option>
+        <option value="new" ${state.sortBy === "new" ? "selected" : ""}>New additions</option>
       </select>
       <label class="inline"><input type="checkbox" id="avail" ${state.availableOnly ? "checked" : ""}> Available</label>
     </div>
@@ -371,6 +375,8 @@ function viewCatalog() {
       words.every((w) => t._s.includes(w)));
     if (state.sortBy === "author") {
       hits.sort((a, b) => a.authorKey.localeCompare(b.authorKey) || a.sort.localeCompare(b.sort));
+    } else if (state.sortBy === "new") {
+      hits.sort((a, b) => b.addedAt.localeCompare(a.addedAt) || b.lastId - a.lastId);
     }
     const copies = hits.reduce((n, t) => n + t.copies.length, 0);
     app.querySelector("#count").textContent = `${hits.length.toLocaleString("en")} ${hits.length === 1 ? "title" : "titles"}`
@@ -402,10 +408,12 @@ function copyLine(c, i) {
 function viewTitle(t) {
   current = t.copies;
   const b = t.copies[0];
+  const added = t.copies.map((c) => c.created_at).filter(Boolean).sort()[0];
   const facts = [
     ["Series", t.series], ["Published", b.publication || b.year], ["Category", b.category],
     ["Shelf", b.shelf], ["Format", b.format], ["Language", b.language],
     ["ISBN", [...new Set(t.copies.map((c) => c.isbn).filter(Boolean))].join(", ")],
+    ["Date added", added ? fmtDate(added) : ""],
     ["Notes", b.notes],
   ].filter(([, v]) => v);
   app.innerHTML = `
@@ -525,8 +533,8 @@ function viewAdmin() {
       <span class="quiet small"> · ${extra}</span></span>${tools}</li>`;
   app.innerHTML = `
     <h1>Librarian</h1>
-    <div class="actions"><a class="btn" href="#/add">Add a book</a>
-      <a class="btn" href="#/bulk">Scan several books</a></div>
+    <div class="actions"><a class="btn" href="#/bulk">Add books</a>
+      <a href="#/add">Add one by hand</a></div>
 
     <h2>Return bin (${bin.length})</h2>
     ${bin.length ? `<ul class="copies">${bin.map((b) => row(b, `${who(b)}, returned ${fmtDate(b.returned_at)}`,
@@ -829,11 +837,11 @@ function viewBulk() {
   const aside = getAside().filter((i) => !state.books.some((b) => b.isbn === i));
   saveAside(aside);
   app.innerHTML = `
-    <h1>Scan several books</h1>
+    <h1>Add books</h1>
     <p class="quiet">Hold each book's barcode to the camera, one after another. Books found online are
       added straight away. Any that can't be found are set aside here, so you can keep going and add them by hand later.</p>
     <div class="actions"><button type="button" class="btn" id="bulkScan">Start scanning</button>
-      <a href="#/admin">Back</a></div>
+      <a href="#/add">Add one by hand</a> <a href="#/admin">Back</a></div>
     ${bulkAdded.length ? `<h2>Added so far (${bulkAdded.length})</h2>
       <ul class="plain">${bulkAdded.map((b) => `<li><span>${h(splitTitle(b.title).main)}</span>
         <a href="#/edit/${b.id}">Edit</a></li>`).join("")}</ul>` : ""}

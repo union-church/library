@@ -101,7 +101,7 @@ Replies go to that Gmail inbox, so someone should check it now and then.
 
 If the database ever needs rebuilding in a new Supabase project:
 
-1. **SQL Editor:** run `supabase/migrations/20261208000000_library.sql`, then `supabase/seed.sql`.
+1. **SQL Editor:** run `supabase/migrations/20261208000000_library.sql`, then `supabase/migrations/20261209000000_catalog_created_at.sql`, then `supabase/seed.sql`.
 2. **Authentication → Sign In / Providers:** turn off "Allow new users to sign up".
 3. **Authentication → Users → Add user:** create the shared librarian
    login `librarian@uci-library.invalid` with the librarian password (tick
