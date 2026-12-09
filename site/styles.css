@@ -129,3 +129,20 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .scanner-msg { margin: 0; font-size: .9rem; }
 .scanner-manual { display: flex; gap: .5rem; }
 .scanner-manual input { flex: 1; }
+
+/* scanning several books */
+.scanner-tally { position: absolute; top: calc(.75rem + env(safe-area-inset-top)); left: 50%;
+                 transform: translateX(-50%); background: rgba(0,0,0,.7); color: #fff;
+                 padding: .3rem .8rem; border-radius: 999px; font-size: .85rem; white-space: nowrap; }
+.scanner-log { list-style: none; margin: 0; padding: 0; max-height: 26vh; overflow: auto; font-size: .85rem; }
+.scanner-log:empty { display: none; }
+.scanner-log li { padding: .35rem 0; border-top: 1px solid var(--line); }
+.scanner-log li:first-child { border-top: 0; }
+.scanner-log .pending { color: var(--quiet); }
+.scanner-log .ok::before { content: "\2713  "; }
+.scanner-log .aside, .scanner-log .dupe { color: #8a5200; }
+.scanner-log .bad { color: #a32; }
+.scanner-done { width: 100%; }
+ul.plain { list-style: none; margin: 0 0 1rem; padding: 0; }
+ul.plain li { display: flex; justify-content: space-between; gap: 1rem; padding: .4rem 0; border-top: 1px solid var(--line); }
+ul.plain li:last-child { border-bottom: 1px solid var(--line); }
