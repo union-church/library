@@ -636,6 +636,60 @@ async function lookupIsbn(isbn) {
   return null;
 }
 
+const LANG3 = { eng: "English", tur: "Turkish", ger: "German", fre: "French", spa: "Spanish", ita: "Italian", ara: "Arabic", rus: "Russian" };
+const LANG2 = { en: "English", tr: "Turkish", de: "German", fr: "French", es: "Spanish", it: "Italian", ar: "Arabic", ru: "Russian" };
+const pubLine = (pub, year) => (pub && year ? `${pub} (${year})` : pub || year || "");
+
+// Search by title (and author, if typed) for books with no usable barcode.
+async function searchTitle(title, author) {
+  const ol = (async () => {
+    const p = new URLSearchParams({ title, limit: "8",
+      fields: "title,subtitle,author_name,first_publish_year,publisher,isbn,cover_i,language" });
+    if (author) p.set("author", author);
+    const r = await fetch(`https://openlibrary.org/search.json?${p}`);
+    return ((await r.json()).docs || []).map((d) => ({
+      title: d.subtitle ? `${d.title}: ${d.subtitle}` : d.title,
+      authors: (d.author_name || []).join(", "),
+      publication: pubLine(d.publisher?.[0], d.first_publish_year ? String(d.first_publish_year) : ""),
+      year: d.first_publish_year ? String(d.first_publish_year) : "",
+      isbn: (d.isbn || []).find((i) => /^97[89]\d{10}$/.test(i)) || "",
+      cover_url: d.cover_i ? `https://covers.openlibrary.org/b/id/${d.cover_i}-M.jpg` : "",
+      language: d.language?.length === 1 ? LANG3[d.language[0]] || "" : "",
+    }));
+  })().catch(() => []);
+  const gb = (async () => {
+    const url = `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(`intitle:${title}`)}`
+      + `${author ? `+${encodeURIComponent(`inauthor:${author}`)}` : ""}&maxResults=8`;
+    let r = await fetch(url);
+    if (r.status === 429) { await new Promise((ok) => setTimeout(ok, 1500)); r = await fetch(url); }
+    return ((await r.json()).items || []).map(({ volumeInfo: v }) => {
+      const ids = v.industryIdentifiers || [];
+      const id13 = ids.find((i) => i.type === "ISBN_13")?.identifier;
+      const id10 = ids.find((i) => i.type === "ISBN_10")?.identifier;
+      const year = /\d{4}/.exec(v.publishedDate || "")?.[0] || "";
+      return {
+        title: v.subtitle ? `${v.title}: ${v.subtitle}` : v.title,
+        authors: (v.authors || []).join(", "),
+        publication: pubLine(v.publisher, year),
+        year,
+        isbn: id13 || (id10 ? toIsbn13(id10) : ""),
+        cover_url: (v.imageLinks?.thumbnail || "").replace("http://", "https://").replace("&edge=curl", ""),
+        language: LANG2[v.language] || "",
+      };
+    });
+  })().catch(() => []);
+  const seen = new Set();
+  const out = [];
+  for (const d of [...await ol, ...await gb]) {
+    if (!d.title) continue;
+    const k = fold(d.title) + "|" + fold(String(d.authors).split(",")[0]);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(d);
+  }
+  return out.slice(0, 10);
+}
+
 const FIELDS = [
   ["title", "Title", true], ["authors", "Authors"], ["author_sort", "Sort author as (Last, First)"],
   ["isbn", "ISBN"], ["publication", "Publisher"], ["year", "Year"], ["category", "Category"],
@@ -649,35 +703,59 @@ function viewForm(id, params) {
   const editing = id ? book(id) : null;
   if (id && !editing) { app.innerHTML = `<p>Book not found.</p>`; return; }
   const b = editing || { isbn: params.get("isbn") || "", language: guessLanguage(params.get("isbn")) || "English" };
+  const siblings = editing ? (titleOf(editing)?.copies || [editing]) : [];
   const cats = [...new Set(state.books.map((x) => x.category).filter(Boolean))].sort();
+  const fieldsHtml = FIELDS.map(([k, label, req]) =>
+    k === "author_sort" ? ""
+    : k === "title" ? `
+        <label>${label}<span class="row" style="margin-top:.25rem">
+          <input name="title" value="${h(b.title)}" required style="margin:0">
+          <button type="button" class="btn plain" id="findTitle">Find by title</button></span></label>
+        <div id="hits" aria-live="polite"></div>`
+    : k === "isbn" ? `
+        <label>${label}<span class="row" style="margin-top:.25rem">
+          <input name="isbn" inputmode="numeric" value="${h(b.isbn)}" style="margin:0">
+          <button type="button" class="btn plain" id="lookup">Look up</button></span></label>`
+    : k === "notes" ? `<label>${label}<textarea name="notes" rows="2">${h(b.notes)}</textarea></label>`
+    : `<label>${label}<input name="${k}" value="${h(b[k])}" ${req ? "required" : ""}
+        ${k === "category" ? 'list="cats"' : ""} ${k === "year" ? 'inputmode="numeric"' : ""}></label>`).join("");
   app.innerHTML = `
     <h1>${editing ? "Edit book" : "Add a book"}</h1>
     ${editing ? "" : `<div class="actions"><button type="button" class="btn" id="scanIsbn">Scan barcode</button>
       <span class="quiet small">fills in the details</span></div>`}
     <form id="bookForm" class="stack">
-      ${FIELDS.map(([k, label, req]) => k === "isbn" ? `
-        <label>${label}<span class="row" style="margin-top:.25rem">
-          <input name="isbn" inputmode="numeric" value="${h(b.isbn)}" style="margin:0">
-          <button type="button" class="btn plain" id="lookup">Look up</button></span></label>`
-      : k === "notes" ? `<label>${label}<textarea name="notes" rows="2">${h(b.notes)}</textarea></label>`
-      : `<label>${label}<input name="${k}" value="${h(b[k])}" ${req ? "required" : ""}
-          ${k === "category" ? 'list="cats"' : ""} ${k === "year" ? 'inputmode="numeric"' : ""}></label>`).join("")}
-      <datalist id="cats">${cats.map((c) => `<option>${h(c)}</option>`).join("")}</datalist>
-      ${editing ? "" : `<label>Copies<input name="copies" type="number" min="1" max="20" value="1"></label>`}
-      <div class="actions">
+      <div class="actions top">
         <button class="btn">${editing ? "Save" : "Add"}</button>
         <a href="${editing ? `#/book/${editing.id}` : "#/admin"}">Cancel</a>
-        ${editing ? `<button type="button" class="link" id="remove" style="margin-left:auto">Remove from catalog</button>` : ""}
       </div>
+      ${fieldsHtml}
+      <datalist id="cats">${cats.map((c) => `<option>${h(c)}</option>`).join("")}</datalist>
+      <label>Copies<input name="copies" type="number" min="1" max="50" value="${editing ? siblings.length : 1}"></label>
+      <details class="filing">
+        <summary>Author filing name</summary>
+        <label>Filed under (Last, First)<input name="author_sort" value="${h(b.author_sort)}"></label>
+        <p class="quiet small">Filled in automatically from Authors. Change it only if the author files in the wrong place.</p>
+      </details>
+      ${editing ? `<div class="actions"><button type="button" class="link" id="remove">${siblings.length > 1 ? "Remove this copy from catalog" : "Remove from catalog"}</button></div>` : ""}
     </form>`;
 
   const form = app.querySelector("#bookForm");
-  const fill = (d) => {
+  let sortTouched = false;
+  form.elements.author_sort.addEventListener("input", () => { sortTouched = true; });
+  const syncSort = () => {
+    if (sortTouched) return;
+    const a = form.elements.authors.value.trim();
+    form.elements.author_sort.value = a ? authorSort(a) : "";
+  };
+  form.elements.authors.addEventListener("input", syncSort);
+
+  const fill = (d, force = false) => {
     for (const [k, v] of Object.entries(d)) {
-      if (v && form.elements[k] && !form.elements[k].value) form.elements[k].value = v;
+      if (v && form.elements[k] && (force || !form.elements[k].value)) form.elements[k].value = v;
     }
     if (d.language && form.elements.language.value === "English") form.elements.language.value = d.language;
     if (d.ddc && !form.elements.category.value) form.elements.category.value = categoryFor(d.ddc);
+    if (force || !form.elements.author_sort.value) syncSort();
   };
   const doLookup = async () => {
     const isbn = toIsbn13(form.elements.isbn.value);
@@ -692,7 +770,7 @@ function viewForm(id, params) {
     flash("Looking it up…");
     const found = await lookupIsbn(isbn);
     if (found) { fill(found); flash("Found. Check the details, then add."); }
-    else flash("No details found online. Please type them in.", true);
+    else flash("No details found online. Try \"Find by title\", or type them in.", true);
   };
   app.querySelector("#lookup").onclick = doLookup;
   app.querySelector("#scanIsbn")?.addEventListener("click", async () => {
@@ -703,6 +781,29 @@ function viewForm(id, params) {
   });
   if (!editing && b.isbn) doLookup();
 
+  // Backup when there's no barcode or it isn't found: search by title.
+  const hitsEl = app.querySelector("#hits");
+  let hits = [];
+  app.querySelector("#findTitle").onclick = async () => {
+    const t = form.elements.title.value.trim();
+    if (!t) { flash("Type a title, or part of one, first.", true); return; }
+    hitsEl.innerHTML = `<p class="quiet small">Searching…</p>`;
+    hits = await searchTitle(t, form.elements.authors.value.trim());
+    hitsEl.innerHTML = hits.length
+      ? `<p class="quiet small">Pick the right one. Check the ISBN matches your copy.</p>
+         <ul class="plain hits">${hits.map((d, i) => `<li><span>${h(d.title)}<br>
+           <span class="quiet small">${h([d.authors, d.publication, d.isbn].filter(Boolean).join(" · "))}</span></span>
+           <button type="button" class="link small" data-pick="${i}">Use this</button></li>`).join("")}</ul>`
+      : `<p class="quiet small">Nothing found. Please type the details in.</p>`;
+  };
+  hitsEl.onclick = (e) => {
+    const btn = e.target.closest("[data-pick]");
+    if (!btn) return;
+    fill(hits[Number(btn.dataset.pick)], true);
+    hitsEl.innerHTML = "";
+    flash("Filled in. Check the details, then add.");
+  };
+
   form.onsubmit = async (e) => {
     e.preventDefault();
     const row = {};
@@ -711,23 +812,66 @@ function viewForm(id, params) {
     row.year = row.year && /^\d{1,4}$/.test(row.year) ? Number(row.year) : null;
     row.title_sort = titleSort(row.title);
     row.author_sort = row.author_sort || (row.authors ? authorSort(row.authors) : null);
-    e.submitter.disabled = true;
+    const want = Math.min(Math.max(Number(form.elements.copies.value) || 1, 1), 50);
+    const submitter = e.submitter;
+    submitter.disabled = true;
     if (editing) {
-      if (await run(async () => {
+      const have = siblings.length;
+      let toRemove = [];
+      if (want < have) {
+        const k = have - want;
+        const removable = siblings.filter((c) => c.status === "on_shelf")
+          .sort((a, c) => (a.id === editing.id) - (c.id === editing.id) || c.copy_number - a.copy_number || c.id - a.id);
+        if (removable.length < k) {
+          flash(`Only ${removable.length} of the copies can be removed now. The rest are checked out or in the return bin: reshelve them first.`, true);
+          submitter.disabled = false;
+          return;
+        }
+        if (!confirm(`Remove ${k} ${k === 1 ? "copy" : "copies"} of "${row.title}" from the catalog?`)) {
+          submitter.disabled = false;
+          return;
+        }
+        toRemove = removable.slice(0, k);
+      }
+      const removed = new Set(toRemove.map((c) => c.id));
+      let addedIds = [];
+      const ok = await run(async () => {
         must(await sb.from("books").update(row).eq("id", editing.id));
-        await refreshBook(editing.id);
-      }, "Saved.")) location.hash = `#/book/${editing.id}`;
+        // The other copies share the title's details (not shelf or notes).
+        const others = siblings.filter((c) => c.id !== editing.id).map((c) => c.id);
+        if (others.length) {
+          const shared = Object.fromEntries(Object.entries(row).filter(([k]) => k !== "shelf" && k !== "notes"));
+          must(await sb.from("books").update(shared).in("id", others));
+        }
+        for (const c of toRemove) {
+          const { error } = await sb.from("books").delete().eq("id", c.id);
+          if (error?.code === "23503") {
+            // Has loan history: keep the record, hide it.
+            must(await sb.from("books").update({ withdrawn_at: new Date().toISOString() }).eq("id", c.id));
+          } else if (error) throw error;
+        }
+        if (want > have) {
+          const top = Math.max(0, ...siblings.map((c) => c.copy_number || 0));
+          const rows = Array.from({ length: want - have }, (_, i) => ({ ...row, notes: null, copy_number: top + i + 1 }));
+          addedIds = must(await sb.from("books").insert(rows).select("id")).map((r) => r.id);
+        }
+        for (const id2 of [editing.id, ...siblings.map((c) => c.id), ...addedIds]) await refreshBook(id2);
+      }, want === have ? "Saved." : want > have ? `Saved. Added ${want - have} ${want - have === 1 ? "copy" : "copies"}.`
+        : `Saved. Removed ${have - want} ${have - want === 1 ? "copy" : "copies"}.`);
+      if (ok) {
+        const left = siblings.filter((c) => !removed.has(c.id));
+        location.hash = `#/book/${(left.find((c) => c.id === editing.id) || left[0]).id}`;
+      }
     } else {
-      const n = Math.min(Math.max(Number(form.elements.copies.value) || 1, 1), 20);
-      const existing = row.isbn ? state.books.filter((x) => x.isbn === row.isbn).length : 0;
-      const rows = Array.from({ length: n }, (_, i) => ({ ...row, copy_number: existing + i + 1 }));
+      const top = Math.max(0, ...state.books.filter((x) => row.isbn && x.isbn === row.isbn).map((x) => x.copy_number || 0));
+      const rows = Array.from({ length: want }, (_, i) => ({ ...row, copy_number: top + i + 1 }));
       let added;
       if (await run(async () => {
         added = must(await sb.from("books").insert(rows).select("id"));
         for (const r of added) await refreshBook(r.id);
-      }, n === 1 ? "Added." : `Added ${n} copies.`)) location.hash = `#/book/${added[0].id}`;
+      }, want === 1 ? "Added." : `Added ${want} copies.`)) location.hash = `#/book/${added[0].id}`;
     }
-    e.submitter.disabled = false;
+    submitter.disabled = false;
   };
 
   app.querySelector("#remove")?.addEventListener("click", async () => {
