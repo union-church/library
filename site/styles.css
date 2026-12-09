@@ -146,3 +146,10 @@ dd { margin: 0; overflow-wrap: anywhere; }
 ul.plain { list-style: none; margin: 0 0 1rem; padding: 0; }
 ul.plain li { display: flex; justify-content: space-between; gap: 1rem; padding: .4rem 0; border-top: 1px solid var(--line); }
 ul.plain li:last-child { border-bottom: 1px solid var(--line); }
+
+/* add / edit form */
+form.stack .actions .btn, form.stack .row .btn { margin-top: 0; }
+form.stack .actions.top { margin: .25rem 0 0; }
+details.filing { margin-top: .9rem; font-size: .875rem; color: var(--quiet); }
+details.filing summary { cursor: pointer; }
+ul.hits { margin-top: .25rem; }
