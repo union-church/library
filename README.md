@@ -7,7 +7,8 @@ and scan its barcode), enter your email, and tap Check out. It's yours for
 three weeks.
 
 **Return:** tap **Scan to Check In/Out**, scan the book, tap Return, and put
-it in the bin in the office. A librarian reshelves books from the bin.
+it in the bin in the office. If more than one copy of that book is checked
+out, it asks for the email you borrowed it with, so the right loan is closed. A librarian reshelves books from the bin.
 
 - **Website:** plain HTML, CSS and JavaScript in `site/`, served by GitHub Pages
 - **Database:** Supabase (free plan), project `fmlboxolbbquctfesffx`
@@ -23,7 +24,7 @@ by email only.
 |---|---|
 | Anyone with the link | browse and search; see whether a book is out and when it's due |
 | Borrower (their email) | check out; see their books under My Books |
-| Anyone holding the book | return it (no email needed) |
+| Anyone holding the book | return it (email needed only when several copies are out) |
 | Librarian (one shared password) | see who has what; reshelve; add and edit books; download data |
 
 The access rules live in the database (`supabase/migrations/`), so the

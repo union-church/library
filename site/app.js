@@ -217,9 +217,10 @@ async function afterChange(id) {
 
 // Prefer a copy on the shelf over one waiting in the return bin.
 const freeCopy = (copies) => copies.find((c) => c.status === "on_shelf") || copies.find((c) => c.status === "in_bin");
-// The copy being returned: the remembered borrower's, else the longest out.
+// The copy being returned: the remembered borrower's, else the only one out.
+// With several out and no remembered match, the borrower gives their email.
 const returnCopy = (copies) => copies.find((c) => isOut(c) && state.mine.has(c.id))
-  || copies.filter(isOut).sort((a, b) => a.checked_out_at.localeCompare(b.checked_out_at))[0];
+  || (copies.filter(isOut).length === 1 ? copies.find(isOut) : null);
 
 async function checkout(copies, email) {
   const b = freeCopy(copies);
@@ -241,6 +242,15 @@ async function returnBook(copies) {
   if (await run(async () => {
     must(await sb.rpc("return_book", { p_book_id: b.id }));
     await afterChange(b.id);
+  }, "Returned. Please put it in the return bin in the office.")) render();
+}
+
+async function returnByEmail(copies, email) {
+  let id;
+  if (await run(async () => {
+    id = must(await sb.rpc("return_by_email", { p_book_ids: copies.filter(isOut).map((c) => c.id), p_email: email }));
+    rememberEmail(email);
+    await afterChange(id);
   }, "Returned. Please put it in the return bin in the office.")) render();
 }
 
@@ -266,9 +276,18 @@ function controls(copies) {
       <p class="quiet small">3-week loan. We'll email you before it's due.</p>
     </form>`;
   }
-  if (out) {
+  if (out && returnCopy(copies)) {
     html += `<div class="actions"><button class="btn ${free ? "plain" : ""}" data-act="return">Return</button>
       <span class="quiet small">then put it in the return bin</span></div>`;
+  } else if (out) {
+    html += `<form class="checkout" data-return>
+      <label for="return-email">Returning it? Enter the email you checked it out with</label>
+      <div class="row">
+        <input id="return-email" name="email" type="email" autocomplete="email" required value="${h(state.email)}">
+        <button class="btn ${free ? "plain" : ""}">Return</button>
+      </div>
+      <p class="quiet small">${copies.filter(isOut).length} copies are out, so we need to know whose. Then put it in the return bin.</p>
+    </form>`;
   }
   return html;
 }
@@ -286,10 +305,11 @@ app.addEventListener("click", (e) => {
 });
 
 app.addEventListener("submit", (e) => {
-  if (!e.target.matches("[data-checkout]")) return;
+  const act = e.target.matches("[data-checkout]") ? checkout : e.target.matches("[data-return]") ? returnByEmail : null;
+  if (!act) return;
   e.preventDefault();
   e.submitter.disabled = true;
-  checkout(current, e.target.email.value).finally(() => { e.submitter.disabled = false; });
+  act(current, e.target.email.value).finally(() => { e.submitter.disabled = false; });
 });
 
 // --------------------------------------------------------------- scanning

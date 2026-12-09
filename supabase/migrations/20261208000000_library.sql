@@ -275,3 +275,25 @@ revoke execute on function public.grant_shared_librarian() from public, anon, au
 drop trigger if exists grant_shared_librarian on auth.users;
 create trigger grant_shared_librarian after insert or update of email on auth.users
   for each row execute function public.grant_shared_librarian();
+
+-- Return when several copies of a title are out: close the loan that
+-- belongs to this email among those copies. Returns the copy's id.
+create or replace function public.return_by_email(p_book_ids bigint[], p_email text) returns bigint
+language plpgsql security definer set search_path = '' as $$
+declare v_id bigint;
+begin
+  update public.loans set returned_at = now()
+   where id = (select id from public.loans
+                where book_id = any(p_book_ids)
+                  and borrower_email = lower(btrim(coalesce(p_email, '')))
+                  and returned_at is null and reshelved_at is null
+                order by checked_out_at limit 1)
+  returning book_id into v_id;
+  if v_id is null then
+    raise exception 'None of the copies checked out is under that email.';
+  end if;
+  return v_id;
+end;
+$$;
+revoke execute on function public.return_by_email(bigint[], text) from public;
+grant execute on function public.return_by_email(bigint[], text) to anon, authenticated;
