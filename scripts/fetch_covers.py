@@ -2,7 +2,8 @@
 """Find a cover image for each ISBN in data/books.csv.
 
 Usage:
-    python3 scripts/fetch_covers.py
+    python3 scripts/fetch_covers.py            # books not looked up yet
+    python3 scripts/fetch_covers.py --retry    # also books nothing was found for
 
 Asks Open Library by ISBN (many per request), then Open Library search by
 ISBN, then Google Books, then Open Library search by title and author (a
@@ -18,6 +19,7 @@ Books without a cover get a plain stand-in drawn by the site.
 
 import csv
 import json
+import sys
 import time
 import urllib.parse
 import urllib.request
@@ -76,10 +78,14 @@ def isbn10(isbn):
     return body + ("X" if check == 10 else str(check))
 
 
+# Amazon sends a grey "cover image not available" picture for these.
+AMAZON_PLACEHOLDERS = {"9780687440979"}
+
+
 def amazon(isbn):
     """Amazon's product image by ISBN-10. A missing one comes back as a tiny GIF."""
     ten = isbn10(isbn)
-    if not ten:
+    if not ten or isbn in AMAZON_PLACEHOLDERS:
         return None
     url = f"https://images-na.ssl-images-amazon.com/images/P/{ten}.01.MZZZZZZZ.jpg"
     req = urllib.request.Request(url, headers=UA)
@@ -153,13 +159,16 @@ def main():
     books = {}  # key -> (title, author last name)
     for r in rows:
         key = r["isbn"] or f"lt:{r['lt_books_id']}"
+        if not r["isbn"] and not r["lt_books_id"]:
+            continue
         last = (r["author_sort"] or "").split(",")[0].strip()
         books.setdefault(key, (r["title"].split(":")[0].strip(), last))
     known = {}
     if OUT.exists():
         with open(OUT, encoding="utf-8") as f:
             for r in csv.DictReader(f):
-                known[r.get("key") or r.get("isbn")] = r["cover_url"]
+                if r["cover_url"] or "--retry" not in sys.argv:
+                    known[r.get("key") or r.get("isbn")] = r["cover_url"]
     todo = [k for k in sorted(books) if k not in known]
     isbns = [k for k in todo if not k.startswith("lt:")]
     print(f"{len(books)} books, {len(todo)} to look up ({len(isbns)} with an ISBN)")
