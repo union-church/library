@@ -15,6 +15,8 @@ const state = {
   books: null,         // one row per copy, from the public catalog
   titles: [],          // copies grouped by title
   loans: new Map(),    // book_id -> open loan with borrower email (librarians only)
+  reviews: new Map(),  // book_id -> {tier, concern}; the library's private review (librarians only)
+  review: "",          // librarian filter: "", "any", "1", "2", "none"
   query: "", category: "", availableOnly: false, sortBy: "title", shown: PAGE,
 };
 
@@ -204,6 +206,31 @@ async function loadLoans() {
   for (const l of rows) state.loans.set(l.book_id, l);
 }
 
+async function loadReviews() {
+  state.reviews = new Map();
+  if (!state.librarian) return;
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await sb.from("book_reviews").select("book_id,tier,concern")
+      .order("book_id").range(from, from + 999);
+    if (error) return;
+    for (const r of data) state.reviews.set(r.book_id, r);
+    if (data.length < 1000) break;
+  }
+}
+const tierOf = (t) => {
+  let m = 0;
+  for (const c of t.copies) { const r = state.reviews.get(c.id); if (r && (!m || r.tier < m)) m = r.tier; }
+  return m;
+};
+const concernOf = (t) => {
+  for (const c of t.copies) { const r = state.reviews.get(c.id); if (r && r.concern) return r.concern; }
+  return "";
+};
+const reviewMatch = (t) => {
+  const m = tierOf(t);
+  return state.review === "any" ? m > 0 : state.review === "none" ? m === 0 : m === Number(state.review);
+};
+
 const book = (id) => state.books.find((b) => b.id === Number(id));
 const titleOf = (b) => state.titles.find((t) => t.key === keyOf(b));
 
@@ -341,6 +368,7 @@ function titleItem(t) {
       <span class="title">${h(t.main)}</span>
       ${t.sub ? `<span class="subtitle">${h(t.sub)}</span>` : ""}
       <span class="author">${h(t.authors || "Unknown author")}</span>
+      ${state.librarian && tierOf(t) ? `<span class="tier t${tierOf(t)}">Tier ${tierOf(t)}</span>` : ""}
       ${state.sortBy === "new" && t.addedAt ? `<span class="subtitle">Added ${fmtDate(t.addedAt)}</span>` : ""}
       <span class="meta">${availability(t.copies)}</span>
     </span></a></li>`;
@@ -362,6 +390,13 @@ function viewCatalog() {
         <option value="author" ${state.sortBy === "author" ? "selected" : ""}>Sort by author</option>
         <option value="new" ${state.sortBy === "new" ? "selected" : ""}>New additions</option>
       </select>
+      ${state.librarian ? `<select id="review" aria-label="Review">
+        <option value="">Any review</option>
+        <option value="any" ${state.review === "any" ? "selected" : ""}>Flagged (Tier 1 or 2)</option>
+        <option value="1" ${state.review === "1" ? "selected" : ""}>Tier 1</option>
+        <option value="2" ${state.review === "2" ? "selected" : ""}>Tier 2</option>
+        <option value="none" ${state.review === "none" ? "selected" : ""}>Not flagged</option>
+      </select>` : ""}
       <label class="inline"><input type="checkbox" id="avail" ${state.availableOnly ? "checked" : ""}> Available</label>
     </div>
     <p class="count" id="count"></p>
@@ -372,6 +407,7 @@ function viewCatalog() {
     const hits = state.titles.filter((t) =>
       (!state.category || t.category === state.category) &&
       (!state.availableOnly || t.copies.some((c) => !isOut(c))) &&
+      (!state.librarian || !state.review || reviewMatch(t)) &&
       words.every((w) => t._s.includes(w)));
     if (state.sortBy === "author") {
       hits.sort((a, b) => a.authorKey.localeCompare(b.authorKey) || a.sort.localeCompare(b.sort));
@@ -388,6 +424,8 @@ function viewCatalog() {
   app.querySelector("#q").oninput = (e) => { state.query = e.target.value; state.shown = PAGE; draw(); };
   app.querySelector("#cat").onchange = (e) => { state.category = e.target.value; state.shown = PAGE; draw(); };
   app.querySelector("#sortBy").onchange = (e) => { state.sortBy = e.target.value; state.shown = PAGE; draw(); };
+  const rv = app.querySelector("#review");
+  if (rv) rv.onchange = (e) => { state.review = e.target.value; state.shown = PAGE; draw(); };
   app.querySelector("#avail").onchange = (e) => { state.availableOnly = e.target.checked; state.shown = PAGE; draw(); };
   app.querySelector("#more").onclick = () => { state.shown += PAGE * 2; draw(); };
 }
@@ -429,7 +467,33 @@ function viewTitle(t) {
     ${controls(t.copies)}
     <dl>${facts.map(([k, v]) => `<dt>${k}</dt><dd>${h(v)}</dd>`).join("")}</dl>
     ${state.librarian ? `<h2>Copies</h2>
-      <ul class="copies">${t.copies.map(copyLine).join("")}</ul>` : ""}`;
+      <ul class="copies">${t.copies.map(copyLine).join("")}</ul>
+      <h2>Theology review <span class="quiet small">(only you can see this)</span></h2>
+      <form class="stack review" id="reviewForm">
+        <label for="rvTier">Tier</label>
+        <select id="rvTier">
+          <option value="0" ${tierOf(t) === 0 ? "selected" : ""}>Not flagged</option>
+          <option value="1" ${tierOf(t) === 1 ? "selected" : ""}>Tier 1: not recommended</option>
+          <option value="2" ${tierOf(t) === 2 ? "selected" : ""}>Tier 2: read with discernment</option>
+        </select>
+        <label for="rvConcern">Concern</label>
+        <textarea id="rvConcern" rows="3">${h(concernOf(t))}</textarea>
+        <div class="actions"><button class="btn plain">Save review</button></div>
+      </form>` : ""}`;
+  const rf = app.querySelector("#reviewForm");
+  if (rf) rf.onsubmit = async (e) => {
+    e.preventDefault();
+    const tier = Number(rf.querySelector("#rvTier").value);
+    const concern = rf.querySelector("#rvConcern").value.trim() || null;
+    const ids = t.copies.map((c) => c.id);
+    await run(async () => {
+      if (!tier) must(await sb.from("book_reviews").delete().in("book_id", ids));
+      else must(await sb.from("book_reviews").upsert(
+        ids.map((id) => ({ book_id: id, tier, concern })), { onConflict: "book_id" }).select());
+      await loadReviews();
+    }, "Review saved.");
+    render();
+  };
 }
 
 function viewBook(id) {
@@ -1040,6 +1104,7 @@ async function checkLibrarian() {
   state.librarian = false;
   if (state.session) state.librarian = !!(await sb.rpc("is_librarian")).data;
   await loadLoans();
+  await loadReviews();
 }
 
 sb.auth.onAuthStateChange((event, session) => {
@@ -1047,6 +1112,8 @@ sb.auth.onAuthStateChange((event, session) => {
   if (event === "SIGNED_OUT") {
     state.librarian = false;
     state.loans = new Map();
+    state.reviews = new Map();
+    state.review = "";
     render();
   }
 });
