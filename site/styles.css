@@ -153,3 +153,9 @@ form.stack .actions.top { margin: .25rem 0 0; }
 details.filing { margin-top: .9rem; font-size: .875rem; color: var(--quiet); }
 details.filing summary { cursor: pointer; }
 ul.hits { margin-top: .25rem; }
+
+/* Private review tags (librarians only) */
+.tier { display: inline-block; margin-top: .25rem; padding: .05rem .45rem; border-radius: 3px;
+        font-size: .75rem; font-weight: 600; }
+.tier.t1 { background: #b3261e; color: #fff; }
+.tier.t2 { background: #f2c94c; color: #111; }
