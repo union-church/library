@@ -17,6 +17,7 @@ const state = {
   loans: new Map(),    // book_id -> open loan with borrower email (librarians only)
   reviews: new Map(),  // book_id -> {tier, concern}; the library's private review (librarians only)
   review: "",          // librarian filter: "", "any", "1", "2", "none"
+  dist: "",            // librarian filter: "", "in", "out"
   query: "", category: "", availableOnly: false, sortBy: "title", shown: PAGE,
 };
 
@@ -226,6 +227,8 @@ const concernOf = (t) => {
   for (const c of t.copies) { const r = state.reviews.get(c.id); if (r && r.concern) return r.concern; }
   return "";
 };
+const pulledOf = (t) => t.copies.filter((c) => c.in_distribution === false).length;
+const distMatch = (t) => state.dist === "out" ? pulledOf(t) > 0 : pulledOf(t) === 0;
 const reviewMatch = (t) => {
   const m = tierOf(t);
   return state.review === "any" ? m > 0 : state.review === "none" ? m === 0 : m === Number(state.review);
@@ -237,6 +240,15 @@ const titleOf = (b) => state.titles.find((t) => t.key === keyOf(b));
 function rememberEmail(email) {
   state.email = email.trim().toLowerCase();
   localStorage.setItem(EMAIL_KEY, state.email);
+}
+
+async function togglePull(b) {
+  const back = b.in_distribution === false;
+  await run(async () => {
+    must(await sb.from("books").update({ in_distribution: back }).eq("id", b.id));
+    await refreshBook(b.id);
+  }, back ? "Back in distribution." : "Taken out of distribution.");
+  render();
 }
 
 async function afterChange(id) {
@@ -331,6 +343,7 @@ app.addEventListener("click", (e) => {
   el.disabled = true;
   if (el.dataset.act === "return") returnBook(current);
   else if (el.dataset.act === "reshelve") reshelve(book(el.dataset.id));
+  else if (el.dataset.act === "pull") togglePull(book(el.dataset.id));
   else if (el.dataset.act === "forget") { localStorage.removeItem(EMAIL_KEY); state.email = ""; state.mine = new Map(); render(); }
 });
 
@@ -369,6 +382,7 @@ function titleItem(t) {
       ${t.sub ? `<span class="subtitle">${h(t.sub)}</span>` : ""}
       <span class="author">${h(t.authors || "Unknown author")}</span>
       ${state.librarian && tierOf(t) ? `<span class="tier t${tierOf(t)}">Tier ${tierOf(t)}</span>` : ""}
+      ${state.librarian && pulledOf(t) ? `<span class="tier pulled">${pulledOf(t) === t.copies.length ? "Not in distribution" : `${pulledOf(t)} of ${t.copies.length} copies pulled`}</span>` : ""}
       ${state.sortBy === "new" && t.addedAt ? `<span class="subtitle">Added ${fmtDate(t.addedAt)}</span>` : ""}
       <span class="meta">${availability(t.copies)}</span>
     </span></a></li>`;
@@ -396,6 +410,11 @@ function viewCatalog() {
         <option value="1" ${state.review === "1" ? "selected" : ""}>Tier 1</option>
         <option value="2" ${state.review === "2" ? "selected" : ""}>Tier 2</option>
         <option value="none" ${state.review === "none" ? "selected" : ""}>Not flagged</option>
+      </select>
+      <select id="dist" aria-label="Distribution">
+        <option value="">Any distribution</option>
+        <option value="in" ${state.dist === "in" ? "selected" : ""}>In distribution</option>
+        <option value="out" ${state.dist === "out" ? "selected" : ""}>Not in distribution</option>
       </select>` : ""}
       <label class="inline"><input type="checkbox" id="avail" ${state.availableOnly ? "checked" : ""}> Available</label>
     </div>
@@ -408,6 +427,7 @@ function viewCatalog() {
       (!state.category || t.category === state.category) &&
       (!state.availableOnly || t.copies.some((c) => !isOut(c))) &&
       (!state.librarian || !state.review || reviewMatch(t)) &&
+      (!state.librarian || !state.dist || distMatch(t)) &&
       words.every((w) => t._s.includes(w)));
     if (state.sortBy === "author") {
       hits.sort((a, b) => a.authorKey.localeCompare(b.authorKey) || a.sort.localeCompare(b.sort));
@@ -424,6 +444,8 @@ function viewCatalog() {
   app.querySelector("#q").oninput = (e) => { state.query = e.target.value; state.shown = PAGE; draw(); };
   app.querySelector("#cat").onchange = (e) => { state.category = e.target.value; state.shown = PAGE; draw(); };
   app.querySelector("#sortBy").onchange = (e) => { state.sortBy = e.target.value; state.shown = PAGE; draw(); };
+  const dv = app.querySelector("#dist");
+  if (dv) dv.onchange = (e) => { state.dist = e.target.value; state.shown = PAGE; draw(); };
   const rv = app.querySelector("#review");
   if (rv) rv.onchange = (e) => { state.review = e.target.value; state.shown = PAGE; draw(); };
   app.querySelector("#avail").onchange = (e) => { state.availableOnly = e.target.checked; state.shown = PAGE; draw(); };
@@ -438,8 +460,9 @@ function copyLine(c, i) {
   else status = "On the shelf";
   const tools = state.librarian ? `
     ${c.status !== "on_shelf" ? `<button class="link" data-act="reshelve" data-id="${c.id}">Reshelve</button> · ` : ""}
+    <button class="link" data-act="pull" data-id="${c.id}">${c.in_distribution === false ? "Put back in distribution" : "Take out of distribution"}</button> ·
     <a href="#/edit/${c.id}">Edit</a>` : "";
-  return `<li><span>Copy ${i + 1}: ${status}</span>${tools ? `<span class="small">${tools}</span>` : ""}</li>`;
+  return `<li><span>Copy ${i + 1}: ${status}${c.in_distribution === false ? " · <strong>not in distribution</strong>" : ""}</span>${tools ? `<span class="small">${tools}</span>` : ""}</li>`;
 }
 
 // A title's page: from the catalog or from a scan.
@@ -478,22 +501,25 @@ function viewTitle(t) {
         </select>
         <label for="rvConcern">Concern</label>
         <textarea id="rvConcern" rows="3">${h(concernOf(t))}</textarea>
-        <div class="actions"><button class="btn plain">Save review</button></div>
+        <p class="quiet small">Saved automatically.</p>
       </form>` : ""}`;
   const rf = app.querySelector("#reviewForm");
-  if (rf) rf.onsubmit = async (e) => {
-    e.preventDefault();
-    const tier = Number(rf.querySelector("#rvTier").value);
-    const concern = rf.querySelector("#rvConcern").value.trim() || null;
-    const ids = t.copies.map((c) => c.id);
-    await run(async () => {
-      if (!tier) must(await sb.from("book_reviews").delete().in("book_id", ids));
-      else must(await sb.from("book_reviews").upsert(
-        ids.map((id) => ({ book_id: id, tier, concern })), { onConflict: "book_id" }).select());
-      await loadReviews();
-    }, "Review saved.");
-    render();
-  };
+  if (rf) {
+    const save = async () => {
+      const tier = Number(rf.querySelector("#rvTier").value);
+      const concern = rf.querySelector("#rvConcern").value.trim() || null;
+      const ids = t.copies.map((c) => c.id);
+      await run(async () => {
+        if (!tier) must(await sb.from("book_reviews").delete().in("book_id", ids));
+        else must(await sb.from("book_reviews").upsert(
+          ids.map((id) => ({ book_id: id, tier, concern })), { onConflict: "book_id" }).select());
+        await loadReviews();
+      }, "Review saved.");
+    };
+    rf.onsubmit = (e) => e.preventDefault();
+    rf.querySelector("#rvTier").onchange = save;
+    rf.querySelector("#rvConcern").onchange = save;
+  }
 }
 
 function viewBook(id) {
@@ -1114,6 +1140,7 @@ sb.auth.onAuthStateChange((event, session) => {
     state.loans = new Map();
     state.reviews = new Map();
     state.review = "";
+    state.dist = "";
     render();
   }
 });
