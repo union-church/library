@@ -69,7 +69,8 @@ button.btn, a.btn {
 form.stack { max-width: 360px; }
 form.stack .btn { margin-top: 1rem; }
 
-.filters { margin: .5rem 0 1rem; }
+.filters { margin: .5rem 0 1rem; flex-wrap: wrap; }
+.filters #review { order: 5; flex: 1 1 100%; border-color: #b3261e; }
 .count { font-size: .875rem; color: var(--quiet); margin: 0 0 .25rem; }
 
 /* title entries: low-profile rows with a cover */
