@@ -6,6 +6,7 @@ const sb = createClient(config.supabaseUrl, config.supabaseKey);
 const app = document.getElementById("app");
 const EMAIL_KEY = "uci-library.email";
 const PAGE = 40;
+const VERSION = "__N__ (__V__)"; // stamped on deploy: run number and commit
 
 const state = {
   email: localStorage.getItem(EMAIL_KEY) || "",
@@ -1098,9 +1099,10 @@ function viewBulk() {
 
 function chrome(route) {
   document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("on", a.getAttribute("href").slice(2) === route));
+  const ver = ` · <span class="quiet">Version ${VERSION}</span>`;
   document.getElementById("footer").innerHTML = state.librarian
-    ? `<a href="#/admin">Librarian</a> · <button class="link" id="libOut">Sign out</button>`
-    : `<a href="#/admin">Librarian</a>`;
+    ? `<a href="#/admin">Librarian</a> · <button class="link" id="libOut">Sign out</button>${ver}`
+    : `<a href="#/admin">Librarian</a>${ver}`;
   document.getElementById("libOut")?.addEventListener("click", () => sb.auth.signOut());
 }
 
