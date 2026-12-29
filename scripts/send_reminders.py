@@ -12,9 +12,11 @@ tracking, so they read and deliver like a personal note.
 
 Environment:
     SUPABASE_SECRET_KEY   Supabase secret key (GitHub secret)
-    SMTP_USER             the library's Gmail address (GitHub secret)
-    SMTP_PASSWORD         a Gmail app password for it (GitHub secret)
+    SMTP_USER             SMTP login (GitHub secret). For Gmail, the address.
+    SMTP_PASSWORD         SMTP password or key (GitHub secret). For Gmail, an app password.
+    SMTP_FROM             optional, the From address; default SMTP_USER
     SMTP_HOST             optional, default smtp.gmail.com
+    SMTP_PORT             optional, default 465 (SSL); any other port uses STARTTLS
     DRY_RUN=1             print the emails instead of sending them
 """
 
@@ -116,18 +118,25 @@ def main():
 
     smtp = None
     if not dry:
-        smtp = smtplib.SMTP_SSL(os.environ.get("SMTP_HOST", "smtp.gmail.com"), 465, timeout=30)
+        host = os.environ.get("SMTP_HOST") or "smtp.gmail.com"
+        port = int(os.environ.get("SMTP_PORT") or 465)
+        if port == 465:
+            smtp = smtplib.SMTP_SSL(host, port, timeout=30)
+        else:
+            smtp = smtplib.SMTP(host, port, timeout=30)
+            smtp.starttls()
         smtp.login(user, password)
 
     sent = failed = 0
+    sender = os.environ.get("SMTP_FROM") or user or "library@example.org"
     for person in people:
         subject, body = compose(person["books"], today)
         msg = EmailMessage()
-        msg["From"] = formataddr((FROM_NAME, user or "library@example.org"))
+        msg["From"] = formataddr((FROM_NAME, sender))
         msg["To"] = person["email"]
         msg["Subject"] = subject
         msg["Date"] = formatdate(localtime=True)
-        msg["Message-ID"] = make_msgid(domain=(user or "x@example.org").split("@")[1])
+        msg["Message-ID"] = make_msgid(domain=sender.split("@")[-1])
         msg.set_content(body)
         if dry:
             print(f"--- To: {person['email']}\nSubject: {subject}\n\n{body}")
