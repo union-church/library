@@ -7,6 +7,11 @@ on:
   schedule:
     - cron: "37 6 * * *"   # daily, 09:37 Istanbul time
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Preview only: print the emails without sending them"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -24,3 +29,8 @@ jobs:
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          # Optional repository variables (Settings > Secrets and variables > Actions > Variables)
+          SMTP_HOST: ${{ vars.SMTP_HOST }}
+          SMTP_PORT: ${{ vars.SMTP_PORT }}
+          SMTP_FROM: ${{ vars.SMTP_FROM }}
+          DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
