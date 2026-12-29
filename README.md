@@ -83,19 +83,34 @@ without sending, run with `DRY_RUN=1`.
 
 ### Reminder emails (one-time)
 
-1. Use a Gmail account for the library (ideally one the church already owns).
-   Turn on **2-Step Verification** in its Google Account, then create an
-   **App password** (Google Account → Security → App passwords).
-2. In Supabase, **Project Settings → API Keys**, copy a **secret** key
-   (`sb_secret_…`). Never put it in the website.
-3. In this repo, **Settings → Secrets and variables → Actions → New repository secret**:
-   - `SUPABASE_SECRET_KEY`: the secret key
-   - `SMTP_USER`: the Gmail address
-   - `SMTP_PASSWORD`: the app password
-4. Run **Due date reminders** once from the **Actions** tab. Until the
-   secrets exist, it does nothing.
+Either way you add repository secrets in **Settings → Secrets and variables →
+Actions**. In Supabase, **Project Settings → API Keys**, copy a **secret** key
+(`sb_secret_…`). Never put it in the website.
 
-Replies go to that Gmail inbox, so someone should check it now and then.
+**Option A: Brevo (free, no 2-step verification)**
+
+1. Sign up at brevo.com. Under **Senders, Domains & Dedicated IPs**, add the
+   address the emails should come from (for example the office address) and
+   click the link Brevo emails to that address. Replies go to this address.
+2. In Brevo, **SMTP & API → SMTP**: note the *SMTP server*, *Port* and *Login*
+   and click **Generate a new SMTP key**.
+3. Add these **secrets**: `SUPABASE_SECRET_KEY` (the `sb_secret_…` key),
+   `SMTP_USER` (the Brevo Login) and `SMTP_PASSWORD` (the SMTP key).
+4. Add these **variables** (the Variables tab): `SMTP_HOST` =
+   `smtp-relay.brevo.com`, `SMTP_PORT` = `587`, `SMTP_FROM` = the verified sender address.
+
+**Option B: Gmail**
+
+1. Use a Gmail account for the library. Turn on **2-Step Verification**, then
+   create an **App password** (Google Account → Security → App passwords).
+2. Add the **secrets** `SUPABASE_SECRET_KEY`, `SMTP_USER` (the Gmail address)
+   and `SMTP_PASSWORD` (the app password). No variables are needed.
+
+**Then test:** run **Due date reminders** from the **Actions** tab. Tick
+**dry run** first to preview the emails without sending. Until the secrets
+exist, the job does nothing.
+
+Replies go to the From address's inbox, so someone should check it now and then.
 
 ### Starting from scratch
 
